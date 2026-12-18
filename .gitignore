@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+dist_raw/
+.appdata/
+.nuget/
+.vs/
+*.user
+*.suo
+*.log
