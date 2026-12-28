@@ -26,3 +26,5 @@ Requires the **.NET 8 Desktop SDK** (`net8.0-windows`):
 dotnet restore
 dotnet publish -c Release -o dist
 ```
+
+Produces a single-file `dist\AIUsageMonitor.exe` that can be copied anywhere.
