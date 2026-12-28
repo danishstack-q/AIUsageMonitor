@@ -17,9 +17,15 @@ public partial class ToolUsageCard : UserControl
             vm.OpenSourceFolder();
     }
 
-    private void OpenUsagePage_Click(object sender, RoutedEventArgs e)
+    private void ClaudeAuthAction_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is ToolCardViewModel vm)
-            vm.OpenUsagePage();
+            vm.RequestClaudeConnectOrCancel();
+    }
+
+    private void ClaudeDisconnect_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ToolCardViewModel vm)
+            vm.RequestClaudeDisconnect();
     }
 }

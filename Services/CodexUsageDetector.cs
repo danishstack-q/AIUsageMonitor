@@ -361,24 +361,13 @@ public sealed class CodexUsageDetector
             return;
 
         double left = Math.Clamp(100.0 - usedProp.GetDouble(), 0, 100);
-        string? resetText = null;
         var resetTs = UsageHelpers.ParseTimestamp(win, "resets_at");
-        if (resetTs.HasValue)
-        {
-            var diff = resetTs.Value - DateTimeOffset.UtcNow;
-            if (diff.TotalMinutes > 0)
-            {
-                resetText = diff.TotalHours >= 24
-                    ? $"Resets in {(int)diff.TotalDays}d {diff.Hours}h"
-                    : $"Resets in {(int)diff.TotalHours}h {diff.Minutes}m";
-            }
-        }
 
         list.Add(new QuotaWindowInfo
         {
             Label = label,
             PercentLeft = left,
-            ResetText = resetText
+            ResetText = UsageHelpers.FormatResetCountdown(resetTs)
         });
     }
 }

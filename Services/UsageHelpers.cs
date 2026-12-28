@@ -212,6 +212,22 @@ public static class UsageHelpers
         return utcTime.Value.ToLocalTime().ToString("MMM d, yyyy");
     }
 
+    public static string? FormatResetCountdown(DateTimeOffset? resetUtc)
+    {
+        if (!resetUtc.HasValue)
+            return null;
+
+        var diff = resetUtc.Value - DateTimeOffset.UtcNow;
+        if (diff.TotalMinutes <= 0)
+            return null;
+
+        if (diff.TotalHours >= 24)
+            return $"Resets in {(int)diff.TotalDays}d {diff.Hours}h";
+        if (diff.TotalHours >= 1)
+            return $"Resets in {(int)diff.TotalHours}h {diff.Minutes}m";
+        return $"Resets in {Math.Max(1, (int)Math.Ceiling(diff.TotalMinutes))}m";
+    }
+
     public static string CompactPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))

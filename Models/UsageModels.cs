@@ -46,7 +46,6 @@ public sealed class ToolUsageReport
     public string StatusText { get; set; } = "Not Detected";
     public string? SubStatusText { get; set; }
     public string? QuotaStatusMessage { get; set; }
-    public string? WebUsageUrl { get; set; }
     public List<QuotaWindowInfo> QuotaWindows { get; } = new();
     public long FreshInputTokens { get; set; }
     public long CachedTokens { get; set; }

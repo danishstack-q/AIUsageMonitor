@@ -8,18 +8,13 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>AIUsageMonitor</AssemblyName>
     <RootNamespace>AIUsageMonitor</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>AI Usage Monitor</Product>
-    <Description>Simple usage detector for Claude, Antigravity, and Codex</Description>
+    <Description>Usage detector and OAuth quota monitor for Claude, Antigravity, and Codex</Description>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
-  </ItemGroup>
-
-  <ItemGroup>
     <Resource Include="Assets\antigravity.png" />
-    <EmbeddedResource Include="Assets\WebView2Loader.dll" />
   </ItemGroup>
 
 </Project>

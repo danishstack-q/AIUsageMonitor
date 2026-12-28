@@ -8,24 +8,21 @@ public sealed class ClaudeUsageDetector
 {
     public ToolUsageReport Detect(TimeRange range, DateTimeOffset now)
     {
+        var account = ClaudeOAuthService.ReadAccountSnapshot();
+
         var report = new ToolUsageReport
         {
             Tool = ToolKind.Claude,
             DisplayName = "Claude",
             AccentColorHex = "#D97757",
-            WebUsageUrl = "internal://claude-browser",
-            QuotaStatusMessage = "Sign in on the 'Claude Browser' tab once to display live % limits left (auto-updates every 5m)."
+            QuotaStatusMessage = account.IsConnected
+                ? "Syncing Claude OAuth usage..."
+                : "Connect your Claude account above to display live 5h & weekly % limits left."
         };
 
         var modelMap = new Dictionary<string, ModelUsageRecord>(StringComparer.OrdinalIgnoreCase);
 
-        var configDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        if (string.IsNullOrWhiteSpace(configDir) || !Directory.Exists(configDir))
-        {
-            var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            configDir = Path.Combine(userHome, ".claude");
-        }
-
+        var configDir = account.ConfigDir;
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roamingAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
@@ -33,10 +30,7 @@ public sealed class ClaudeUsageDetector
         bool hasDesktopDir =
             Directory.Exists(Path.Combine(localAppData, "Claude")) ||
             Directory.Exists(Path.Combine(roamingAppData, "Claude"));
-        bool hasCli =
-            UsageHelpers.ExistsOnPath("claude.exe", "claude.cmd", "claude") ||
-            File.Exists(Path.Combine(roamingAppData, "npm", "claude.cmd")) ||
-            Directory.Exists(Path.Combine(localAppData, "Programs", "claude"));
+        bool hasCli = account.HasCli;
 
         report.IsInstalled = hasConfigDir || hasDesktopDir || hasCli;
         report.IsActiveNow = UsageHelpers.IsAnyProcessRunning("claude", "claude-code", "Claude");
@@ -91,6 +85,8 @@ public sealed class ClaudeUsageDetector
                             continue;
 
                         var model = UsageHelpers.GetString(msg, "model") ?? "claude-unknown";
+                        if (string.Equals(model, "<synthetic>", StringComparison.OrdinalIgnoreCase))
+                            continue;
                         var msgId = UsageHelpers.GetString(msg, "id")
                             ?? UsageHelpers.GetString(root, "requestId")
                             ?? $"line-{lineIndex}";
@@ -147,12 +143,8 @@ public sealed class ClaudeUsageDetector
             }
         }
 
-        // Check credentials/subscription hint (safe non-secret metadata only)
-        var credsPath = Path.Combine(configDir, ".credentials.json");
-        if (File.Exists(credsPath))
-        {
-            report.SubStatusText = TryReadSubscriptionType(credsPath);
-        }
+        // Connected account metadata (non-secret: email / plan label)
+        report.SubStatusText = account.AccountSummary;
 
         // Fallback to stats-cache.json if no project JSONL usage was parsed
         var statsCachePath = Path.Combine(configDir, "stats-cache.json");
@@ -186,27 +178,6 @@ public sealed class ClaudeUsageDetector
 
         UsageHelpers.FinalizeReport(report, modelMap, range);
         return report;
-    }
-
-    private static string? TryReadSubscriptionType(string credsPath)
-    {
-        try
-        {
-            using var fs = new FileStream(credsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var doc = JsonDocument.Parse(fs);
-            if (doc.RootElement.TryGetProperty("claudeAiOauth", out var oauth) &&
-                oauth.ValueKind == JsonValueKind.Object)
-            {
-                var sub = UsageHelpers.GetString(oauth, "subscriptionType");
-                if (!string.IsNullOrWhiteSpace(sub))
-                    return $"Plan: {sub}";
-            }
-        }
-        catch
-        {
-            // Ignore unreadable credentials
-        }
-        return null;
     }
 
     private static void TryReadStatsCache(

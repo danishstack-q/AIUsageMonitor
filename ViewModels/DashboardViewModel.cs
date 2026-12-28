@@ -36,15 +36,42 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public string? SubStatusText { get; private set; }
     public Visibility SubStatusVisibility => string.IsNullOrWhiteSpace(SubStatusText) ? Visibility.Collapsed : Visibility.Visible;
 
+    private static readonly Brush PrimaryActionBg = FreezeBrush(Color.FromRgb(37, 99, 235));
+    private static readonly Brush PrimaryActionBorder = FreezeBrush(Color.FromRgb(59, 130, 246));
+    private static readonly Brush SecondaryActionBg = FreezeBrush(Color.FromRgb(30, 41, 59));
+    private static readonly Brush SecondaryActionBorder = FreezeBrush(Color.FromRgb(51, 65, 85));
+
     public ObservableCollection<QuotaWindowViewModel> QuotaWindows { get; } = new();
     public Visibility QuotaBarsVisibility => QuotaWindows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string? QuotaStatusMessage { get; private set; }
     public Visibility QuotaStatusMessageVisibility => QuotaWindows.Count == 0 && !string.IsNullOrWhiteSpace(QuotaStatusMessage)
         ? Visibility.Visible
         : Visibility.Collapsed;
-    public string? WebUsageUrl { get; private set; }
-    public Visibility WebUsageVisibility => !string.IsNullOrWhiteSpace(WebUsageUrl) ? Visibility.Visible : Visibility.Collapsed;
-    public event Action? OpenClaudeBrowserRequested;
+    public Visibility QuotaFooterVisibility => QuotaWindows.Count > 0 && !string.IsNullOrWhiteSpace(QuotaStatusMessage)
+        ? Visibility.Visible
+        : Visibility.Collapsed;
+
+    public bool ShowClaudeAuthControls => Tool == ToolKind.Claude;
+    public Visibility ClaudeAuthControlsVisibility => ShowClaudeAuthControls ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsClaudeConnected { get; private set; }
+    public bool IsClaudeConnecting { get; private set; }
+    public bool ClaudeNeedsReconnect { get; private set; }
+    public bool HasLiveQuotaResult => _liveClaudeResult is not null;
+    public string ClaudeAuthButtonText => IsClaudeConnecting
+        ? "Cancel"
+        : (!IsClaudeConnected ? "Connect Claude" : "Reconnect");
+    public Brush ClaudeAuthButtonBgBrush => !IsClaudeConnecting && (!IsClaudeConnected || ClaudeNeedsReconnect)
+        ? PrimaryActionBg
+        : SecondaryActionBg;
+    public Brush ClaudeAuthButtonBorderBrush => !IsClaudeConnecting && (!IsClaudeConnected || ClaudeNeedsReconnect)
+        ? PrimaryActionBorder
+        : SecondaryActionBorder;
+    public Visibility ClaudeDisconnectVisibility => ShowClaudeAuthControls && IsClaudeConnected && !IsClaudeConnecting
+        ? Visibility.Visible
+        : Visibility.Collapsed;
+
+    public event Action? ClaudeConnectRequested;
+    public event Action? ClaudeDisconnectRequested;
 
     public string TotalTokensDisplay { get; private set; } = "0";
     public string TotalTokensExact { get; private set; } = "0 tokens";
@@ -91,17 +118,23 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
         };
 
         SubStatusText = report.SubStatusText;
-        if (_liveWebResult is null)
+        if (Tool == ToolKind.Claude && _liveClaudeResult is not null)
         {
-            QuotaStatusMessage = report.QuotaStatusMessage;
-            ApplyQuotaWindows(report.QuotaWindows);
+            if (string.IsNullOrWhiteSpace(SubStatusText) && !string.IsNullOrWhiteSpace(_liveClaudeResult.AccountSummary))
+                SubStatusText = _liveClaudeResult.AccountSummary;
+
+            QuotaStatusMessage = IsClaudeConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
+                ? _connectingStatusMessage
+                : _liveClaudeResult.StatusMessage;
+            ApplyQuotaWindows(_liveClaudeResult.Windows);
         }
         else
         {
-            QuotaStatusMessage = _liveWebResult.StatusMessage;
-            ApplyQuotaWindows(_liveWebResult.Windows);
+            QuotaStatusMessage = IsClaudeConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
+                ? _connectingStatusMessage
+                : report.QuotaStatusMessage;
+            ApplyQuotaWindows(report.QuotaWindows);
         }
-        WebUsageUrl = report.WebUsageUrl;
 
         TotalTokensDisplay = UsageHelpers.FormatTokens(report.TotalTokens);
         TotalTokensExact = $"{report.TotalTokens:N0} total tokens";
@@ -134,21 +167,66 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
     }
 
-    private ClaudeWebParseResult? _liveWebResult;
+    private ClaudeQuotaSyncResult? _liveClaudeResult;
+    private string? _connectingStatusMessage;
 
-    public void ApplyLiveWebResult(ClaudeWebParseResult result)
+    public void ApplyClaudeSyncResult(ClaudeQuotaSyncResult result, bool keepExistingWindowsOnFailure)
     {
-        _liveWebResult = result;
-        QuotaStatusMessage = result.StatusMessage;
-        if (result.Windows.Count > 0)
-            SubStatusText = result.StatusMessage;
-        ApplyQuotaWindows(result.Windows);
+        if (keepExistingWindowsOnFailure &&
+            result.Windows.Count == 0 &&
+            _liveClaudeResult is { Windows.Count: > 0 } cached)
+        {
+            _liveClaudeResult = result with { Windows = cached.Windows };
+        }
+        else
+        {
+            _liveClaudeResult = result;
+        }
+
+        IsClaudeConnected = _liveClaudeResult.IsConnected;
+        ClaudeNeedsReconnect = _liveClaudeResult.NeedsReconnect;
+
+        if (!IsClaudeConnecting)
+            QuotaStatusMessage = _liveClaudeResult.StatusMessage;
+
+        if (!string.IsNullOrWhiteSpace(_liveClaudeResult.AccountSummary))
+            SubStatusText = _liveClaudeResult.AccountSummary;
+
+        ApplyQuotaWindows(_liveClaudeResult.Windows);
+        NotifyClaudeQuotaAndAuthProperties();
+    }
+
+    public void SetClaudeConnectingState(bool isConnecting, string? message)
+    {
+        IsClaudeConnecting = isConnecting;
+        _connectingStatusMessage = message;
+        if (!string.IsNullOrWhiteSpace(message))
+            QuotaStatusMessage = message;
+        NotifyClaudeQuotaAndAuthProperties();
+    }
+
+    public void SetTransientQuotaMessage(string message)
+    {
+        QuotaStatusMessage = message;
+        NotifyClaudeQuotaAndAuthProperties();
+    }
+
+    private void NotifyClaudeQuotaAndAuthProperties()
+    {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusText)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaWindows)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaBarsVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessage)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessageVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaFooterVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsClaudeConnected)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsClaudeConnecting)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeNeedsReconnect)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeAuthButtonText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeAuthButtonBgBrush)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeAuthButtonBorderBrush)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeDisconnectVisibility)));
     }
 
     private void ApplyQuotaWindows(IEnumerable<QuotaWindowInfo> windows)
@@ -174,30 +252,9 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
         }
     }
 
-    public void OpenUsagePage()
-    {
-        if (string.IsNullOrWhiteSpace(WebUsageUrl))
-            return;
+    public void RequestClaudeConnectOrCancel() => ClaudeConnectRequested?.Invoke();
 
-        if (WebUsageUrl.StartsWith("internal://", StringComparison.OrdinalIgnoreCase))
-        {
-            OpenClaudeBrowserRequested?.Invoke();
-            return;
-        }
-
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = WebUsageUrl,
-                UseShellExecute = true
-            });
-        }
-        catch
-        {
-            // Ignore shell open failures
-        }
-    }
+    public void RequestClaudeDisconnect() => ClaudeDisconnectRequested?.Invoke();
 
     public void OpenSourceFolder()
     {
@@ -242,9 +299,14 @@ public sealed class ModelRowViewModel
 public sealed class DashboardViewModel : INotifyPropertyChanged
 {
     private readonly UsageScannerService _scanner = new();
+    private readonly ClaudeOAuthService _claudeOAuth = new();
     private TimeRange _selectedRange = TimeRange.ThirtyDays;
     private bool _isScanning;
+    private bool _isSyncingClaudeQuota;
     private bool _autoRefresh = true;
+    private string? _lastClaudeTokenFingerprint;
+    private DateTimeOffset? _claudeRateLimitedUntilUtc;
+    private CancellationTokenSource? _claudeConnectCts;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -307,7 +369,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public string LastUpdatedText { get; private set; } = "Updating...";
     public Visibility EmptyModelsVisibility => TopModels.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    public async Task RefreshAsync()
+    public async Task RefreshAsync(bool includeLiveClaudeQuota = false)
     {
         if (IsScanning)
             return;
@@ -384,6 +446,178 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         finally
         {
             IsScanning = false;
+        }
+
+        var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
+        bool tokenChanged = !string.Equals(_lastClaudeTokenFingerprint, account.TokenFingerprint, StringComparison.Ordinal);
+        _lastClaudeTokenFingerprint = account.TokenFingerprint;
+
+        if (!account.IsConnected)
+        {
+            _claudeRateLimitedUntilUtc = null;
+            ClaudeCard.ApplyClaudeSyncResult(
+                new ClaudeQuotaSyncResult(
+                    IsConnected: false,
+                    NeedsReconnect: false,
+                    IsRateLimited: false,
+                    RetryAfterUtc: null,
+                    FetchedAtUtc: null,
+                    StatusMessage: "Connect your Claude account above to display live 5h & weekly % limits left.",
+                    AccountSummary: null,
+                    Windows: new()),
+                keepExistingWindowsOnFailure: false);
+        }
+        else if (includeLiveClaudeQuota || tokenChanged || !ClaudeCard.HasLiveQuotaResult)
+        {
+            await RefreshClaudeQuotaAsync(force: includeLiveClaudeQuota || tokenChanged);
+        }
+    }
+
+    public async Task RefreshClaudeQuotaAsync(bool force = false)
+    {
+        if (_isSyncingClaudeQuota)
+            return;
+
+        _isSyncingClaudeQuota = true;
+        try
+        {
+            var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
+            _lastClaudeTokenFingerprint = account.TokenFingerprint;
+
+            if (!account.IsConnected)
+            {
+                _claudeRateLimitedUntilUtc = null;
+                ClaudeCard.ApplyClaudeSyncResult(
+                    new ClaudeQuotaSyncResult(
+                        IsConnected: false,
+                        NeedsReconnect: false,
+                        IsRateLimited: false,
+                        RetryAfterUtc: null,
+                        FetchedAtUtc: null,
+                        StatusMessage: "Connect your Claude account above to display live 5h & weekly % limits left.",
+                        AccountSummary: null,
+                        Windows: new()),
+                    keepExistingWindowsOnFailure: false);
+                return;
+            }
+
+            if (!force &&
+                _claudeRateLimitedUntilUtc.HasValue &&
+                DateTimeOffset.UtcNow < _claudeRateLimitedUntilUtc.Value)
+            {
+                return;
+            }
+
+            var result = await _claudeOAuth.FetchUsageAsync(account);
+            if (result.IsRateLimited)
+                _claudeRateLimitedUntilUtc = result.RetryAfterUtc ?? DateTimeOffset.UtcNow.AddMinutes(2);
+            else
+                _claudeRateLimitedUntilUtc = null;
+
+            ClaudeCard.ApplyClaudeSyncResult(result, keepExistingWindowsOnFailure: result.IsRateLimited);
+        }
+        finally
+        {
+            _isSyncingClaudeQuota = false;
+        }
+    }
+
+    public async Task ConnectOrCancelClaudeAsync(
+        Func<string?, Task<string?>> promptCodeAsync,
+        Func<Task<bool>> confirmInstallCliAsync)
+    {
+        if (_claudeConnectCts is not null)
+        {
+            _claudeConnectCts.Cancel();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _claudeConnectCts = cts;
+        var progress = new Progress<string>(msg => ClaudeCard.SetClaudeConnectingState(true, msg));
+
+        try
+        {
+            ClaudeCard.SetClaudeConnectingState(true, "Checking Claude Code CLI...");
+            var cliPath = await Task.Run(ClaudeOAuthService.FindClaudeCliPath, cts.Token);
+
+            if (cliPath is null)
+            {
+                bool shouldInstall = await confirmInstallCliAsync();
+                if (!shouldInstall)
+                {
+                    ClaudeCard.SetClaudeConnectingState(false, null);
+                    return;
+                }
+
+                bool installed = await _claudeOAuth.InstallCliAsync(progress, cts.Token);
+                if (!installed)
+                {
+                    ClaudeCard.SetClaudeConnectingState(false, null);
+                    ClaudeCard.SetTransientQuotaMessage("Could not install Claude Code CLI. Install it from claude.ai and try again.");
+                    return;
+                }
+
+                cliPath = await Task.Run(ClaudeOAuthService.FindClaudeCliPath, cts.Token);
+                if (cliPath is null)
+                {
+                    ClaudeCard.SetClaudeConnectingState(false, null);
+                    ClaudeCard.SetTransientQuotaMessage("Claude Code CLI installed, but executable was not found on PATH.");
+                    return;
+                }
+            }
+
+            var (success, message) = await _claudeOAuth.ConnectAsync(cliPath, progress, promptCodeAsync, cts.Token);
+            ClaudeCard.SetClaudeConnectingState(false, null);
+
+            if (success)
+            {
+                _claudeRateLimitedUntilUtc = null;
+                _lastClaudeTokenFingerprint = null;
+                await RefreshAsync(includeLiveClaudeQuota: true);
+            }
+            else
+            {
+                ClaudeCard.SetTransientQuotaMessage(message);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ClaudeCard.SetClaudeConnectingState(false, null);
+            ClaudeCard.SetTransientQuotaMessage("Claude sign-in cancelled.");
+        }
+        finally
+        {
+            if (ReferenceEquals(_claudeConnectCts, cts))
+                _claudeConnectCts = null;
+            cts.Dispose();
+        }
+    }
+
+    public async Task DisconnectClaudeAsync(Func<string?, Task<bool>> confirmDisconnectAsync)
+    {
+        var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
+        if (!account.IsConnected)
+            return;
+
+        if (!await confirmDisconnectAsync(account.Email ?? account.AccountSummary))
+            return;
+
+        await _claudeOAuth.DisconnectAsync();
+        _claudeRateLimitedUntilUtc = null;
+        _lastClaudeTokenFingerprint = null;
+        await RefreshAsync(includeLiveClaudeQuota: false);
+    }
+
+    public void CancelPendingOperations()
+    {
+        try
+        {
+            _claudeConnectCts?.Cancel();
+        }
+        catch
+        {
+            // Ignore cancellation errors on shutdown
         }
     }
 

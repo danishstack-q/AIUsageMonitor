@@ -1,8 +1,5 @@
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Windows;
-using Microsoft.Web.WebView2.Core;
 
 namespace AIUsageMonitor;
 
@@ -28,39 +25,7 @@ public partial class App : Application
             args.SetObserved();
         };
 
-        PrepareWebView2Loader();
         base.OnStartup(e);
-    }
-
-    private static void PrepareWebView2Loader()
-    {
-        try
-        {
-            var nativeDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AIUsageMonitor",
-                "native");
-            Directory.CreateDirectory(nativeDir);
-
-            var loaderPath = Path.Combine(nativeDir, "WebView2Loader.dll");
-            var asm = Assembly.GetExecutingAssembly();
-            const string resName = "AIUsageMonitor.Assets.WebView2Loader.dll";
-            using var stream = asm.GetManifestResourceStream(resName);
-            if (stream != null)
-            {
-                if (!File.Exists(loaderPath) || new FileInfo(loaderPath).Length != stream.Length)
-                {
-                    using var fs = new FileStream(loaderPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-                    stream.CopyTo(fs);
-                }
-                CoreWebView2Environment.SetLoaderDllFolderPath(nativeDir);
-                NativeLibrary.TryLoad(loaderPath, out _);
-            }
-        }
-        catch
-        {
-            // Fallback to default probing if extraction fails
-        }
     }
 
     private static void LogAndNotify(string title, Exception ex)
