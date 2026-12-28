@@ -11,18 +11,14 @@ public sealed class CodexUsageDetector
         var report = new ToolUsageReport
         {
             Tool = ToolKind.Codex,
-            DisplayName = "Codex",
-            AccentColorHex = "#10B981"
+            DisplayName = "ChatGPT",
+            Subtitle = "Codex",
+            AccentColorHex = "#10E88A"
         };
 
-        var modelMap = new Dictionary<string, ModelUsageRecord>(StringComparer.OrdinalIgnoreCase);
+        var acc = new UsageScanAccumulator(ToolKind.Codex, "ChatGPT", range, now);
 
-        var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
-        if (string.IsNullOrWhiteSpace(codexHome) || !Directory.Exists(codexHome))
-        {
-            var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            codexHome = Path.Combine(userHome, ".codex");
-        }
+        var codexHome = CodexOAuthService.GetCodexHome();
 
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roamingAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -67,7 +63,6 @@ public sealed class CodexUsageDetector
         }
 
         int readableFiles = 0;
-        var activeSessions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         DateTimeOffset? latestRateLimitTs = null;
         string? latestRateSummary = null;
         var latestQuotaWindows = new List<QuotaWindowInfo>();
@@ -82,7 +77,6 @@ public sealed class CodexUsageDetector
                 long prevTotOut = 0;
                 long prevTotReason = 0;
                 long prevTotAll = 0;
-                bool anyInRange = false;
 
                 foreach (var line in UsageHelpers.ReadLinesShared(file))
                 {
@@ -166,13 +160,9 @@ public sealed class CodexUsageDetector
                             if (deltaIn == 0 && deltaCached == 0 && deltaOut == 0)
                                 continue;
 
-                            if (!UsageHelpers.IsInRange(ts, range, now))
-                                continue;
-
-                            anyInRange = true;
                             // OpenAI input_tokens includes cached_input_tokens
                             long freshIn = Math.Max(0, deltaIn - deltaCached);
-                            AddModelTurn(modelMap, currentModel, freshIn, deltaCached, deltaOut, deltaReason);
+                            acc.RecordTurn(ts, currentModel, file, freshIn, deltaCached, deltaOut, deltaReason);
                         }
                         else if (string.Equals(rootType, "turn.completed", StringComparison.OrdinalIgnoreCase))
                         {
@@ -200,11 +190,10 @@ public sealed class CodexUsageDetector
                                 if (reason == 0)
                                     reason = UsageHelpers.GetInt64(usageEl, "reasoning_output_tokens");
 
-                                if ((inTok > 0 || outTok > 0) && UsageHelpers.IsInRange(ts, range, now))
+                                if (inTok > 0 || outTok > 0)
                                 {
-                                    anyInRange = true;
                                     long freshIn = Math.Max(0, inTok - cached);
-                                    AddModelTurn(modelMap, currentModel, freshIn, cached, outTok, reason);
+                                    acc.RecordTurn(ts, currentModel, file, freshIn, cached, outTok, reason);
                                 }
                             }
                         }
@@ -216,8 +205,6 @@ public sealed class CodexUsageDetector
                 }
 
                 readableFiles++;
-                if (anyInRange)
-                    activeSessions.Add(file);
             }
             catch
             {
@@ -256,13 +243,12 @@ public sealed class CodexUsageDetector
         }
 
         report.HasUsageData = sessionFiles.Count > 0 || File.Exists(historyPath);
-        report.SessionCount = activeSessions.Count;
         report.SubStatusText = latestRateSummary;
         report.QuotaWindows.AddRange(latestQuotaWindows);
         if (report.QuotaWindows.Count == 0)
         {
             report.QuotaStatusMessage = report.IsInstalled
-                ? "Run a Codex CLI session to capture 5h / weekly % limits in local session logs."
+                ? "Connect your ChatGPT account or run a Codex session to display live 5h & weekly % limits."
                 : "Codex CLI not installed on this PC (~\\.codex not found).";
         }
 
@@ -286,34 +272,8 @@ public sealed class CodexUsageDetector
             report.Note = "No Codex installation or logs detected.";
         }
 
-        UsageHelpers.FinalizeReport(report, modelMap, range);
+        acc.ApplyTo(report);
         return report;
-    }
-
-    private static void AddModelTurn(
-        Dictionary<string, ModelUsageRecord> modelMap,
-        string model,
-        long freshIn,
-        long cached,
-        long output,
-        long reasoning)
-    {
-        if (!modelMap.TryGetValue(model, out var rec))
-        {
-            rec = new ModelUsageRecord
-            {
-                Tool = ToolKind.Codex,
-                ToolName = "Codex",
-                Model = model
-            };
-            modelMap[model] = rec;
-        }
-
-        rec.Turns++;
-        rec.FreshInputTokens += freshIn;
-        rec.CachedTokens += cached;
-        rec.OutputTokens += output;
-        rec.ReasoningTokens += reasoning;
     }
 
     private static string? FormatCodexRateLimits(JsonElement rl)
@@ -345,14 +305,21 @@ public sealed class CodexUsageDetector
     private static List<QuotaWindowInfo> ExtractCodexQuotaWindows(JsonElement rl)
     {
         var list = new List<QuotaWindowInfo>();
-        AddWindow(rl, "primary", "5-Hour Limit", list);
-        AddWindow(rl, "secondary_window", "Weekly Limit", list);
+        AddWindow(rl, "primary", "Hourly (5h) Limit", 5.0, isSession: true, isWeekly: false, list);
+        AddWindow(rl, "secondary_window", "Weekly Limit", 168.0, isSession: false, isWeekly: true, list);
         if (list.Count < 2)
-            AddWindow(rl, "secondary", "Weekly Limit", list);
+            AddWindow(rl, "secondary", "Weekly Limit", 168.0, isSession: false, isWeekly: true, list);
         return list;
     }
 
-    private static void AddWindow(JsonElement rl, string propName, string label, List<QuotaWindowInfo> list)
+    private static void AddWindow(
+        JsonElement rl,
+        string propName,
+        string label,
+        double durationHours,
+        bool isSession,
+        bool isWeekly,
+        List<QuotaWindowInfo> list)
     {
         if (!rl.TryGetProperty(propName, out var win) || win.ValueKind != JsonValueKind.Object)
             return;
@@ -367,7 +334,11 @@ public sealed class CodexUsageDetector
         {
             Label = label,
             PercentLeft = left,
-            ResetText = UsageHelpers.FormatResetCountdown(resetTs)
+            ResetText = UsageHelpers.FormatResetCountdown(resetTs),
+            ResetsAtUtc = resetTs,
+            WindowDurationHours = durationHours,
+            IsSessionWindow = isSession,
+            IsWeeklyWindow = isWeekly
         });
     }
 }

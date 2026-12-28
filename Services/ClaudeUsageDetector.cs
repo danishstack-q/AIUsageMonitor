@@ -14,13 +14,14 @@ public sealed class ClaudeUsageDetector
         {
             Tool = ToolKind.Claude,
             DisplayName = "Claude",
-            AccentColorHex = "#D97757",
+            Subtitle = "Claude Code",
+            AccentColorHex = "#FF6B1A",
             QuotaStatusMessage = account.IsConnected
                 ? "Syncing Claude OAuth usage..."
                 : "Connect your Claude account above to display live 5h & weekly % limits left."
         };
 
-        var modelMap = new Dictionary<string, ModelUsageRecord>(StringComparer.OrdinalIgnoreCase);
+        var acc = new UsageScanAccumulator(ToolKind.Claude, "Claude", range, now);
 
         var configDir = account.ConfigDir;
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -48,7 +49,6 @@ public sealed class ClaudeUsageDetector
             : new List<string>();
 
         int readableFiles = 0;
-        var activeSessions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var file in jsonlFiles)
         {
@@ -116,25 +116,7 @@ public sealed class ClaudeUsageDetector
                 readableFiles++;
                 foreach (var entry in messageEntries.Values)
                 {
-                    if (!UsageHelpers.IsInRange(entry.Ts, range, now))
-                        continue;
-
-                    activeSessions.Add(entry.Session);
-                    if (!modelMap.TryGetValue(entry.Model, out var rec))
-                    {
-                        rec = new ModelUsageRecord
-                        {
-                            Tool = ToolKind.Claude,
-                            ToolName = "Claude",
-                            Model = entry.Model
-                        };
-                        modelMap[entry.Model] = rec;
-                    }
-
-                    rec.Turns++;
-                    rec.FreshInputTokens += entry.FreshIn;
-                    rec.CachedTokens += entry.Cached;
-                    rec.OutputTokens += entry.Out;
+                    acc.RecordTurn(entry.Ts, entry.Model, entry.Session, entry.FreshIn, entry.Cached, entry.Out);
                 }
             }
             catch
@@ -148,13 +130,12 @@ public sealed class ClaudeUsageDetector
 
         // Fallback to stats-cache.json if no project JSONL usage was parsed
         var statsCachePath = Path.Combine(configDir, "stats-cache.json");
-        if (modelMap.Count == 0 && File.Exists(statsCachePath))
+        if (acc.ModelMap.Count == 0 && File.Exists(statsCachePath))
         {
-            TryReadStatsCache(statsCachePath, range, now, report, modelMap);
+            TryReadStatsCache(statsCachePath, range, now, report, acc.ModelMap);
         }
 
         report.HasUsageData = jsonlFiles.Count > 0 || File.Exists(statsCachePath);
-        report.SessionCount = activeSessions.Count;
 
         if (jsonlFiles.Count > 0)
         {
@@ -176,7 +157,7 @@ public sealed class ClaudeUsageDetector
             report.SourceSummary = $"Checked {UsageHelpers.CompactPath(configDir)}";
         }
 
-        UsageHelpers.FinalizeReport(report, modelMap, range);
+        acc.ApplyTo(report);
         return report;
     }
 

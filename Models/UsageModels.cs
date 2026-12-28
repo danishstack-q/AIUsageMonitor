@@ -33,12 +33,23 @@ public sealed class QuotaWindowInfo
     public string Label { get; init; } = "";
     public double PercentLeft { get; init; }
     public string? ResetText { get; init; }
+    public DateTimeOffset? ResetsAtUtc { get; init; }
+    public double WindowDurationHours { get; init; }
+    public bool IsSessionWindow { get; init; }
+    public bool IsWeeklyWindow { get; init; }
+}
+
+public sealed class HourlyTokenBucket
+{
+    public DateTimeOffset HourStartLocal { get; init; }
+    public long Tokens { get; init; }
 }
 
 public sealed class ToolUsageReport
 {
     public ToolKind Tool { get; init; }
     public string DisplayName { get; init; } = "";
+    public string Subtitle { get; init; } = "";
     public string AccentColorHex { get; init; } = "#4F8CFF";
     public bool IsInstalled { get; set; }
     public bool HasUsageData { get; set; }
@@ -52,6 +63,10 @@ public sealed class ToolUsageReport
     public long OutputTokens { get; set; }
     public long ReasoningTokens { get; set; }
     public long TotalTokens => FreshInputTokens + CachedTokens + OutputTokens;
+    public long SessionTokens { get; set; }
+    public long WeekTokens { get; set; }
+    public long LastHourTokens { get; set; }
+    public long LatestConversationTokens { get; set; }
     public int SessionCount { get; set; }
     public int TurnCount { get; set; }
     public string TopModel { get; set; } = "—";
@@ -60,6 +75,8 @@ public sealed class ToolUsageReport
     public string? SourcePath { get; set; }
     public string? Note { get; set; }
     public List<ModelUsageRecord> Models { get; } = new();
+    public List<ModelUsageRecord> WeeklyModels { get; } = new();
+    public List<HourlyTokenBucket> HourlyBuckets24h { get; } = new();
 }
 
 public sealed class UsageSnapshot

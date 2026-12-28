@@ -105,7 +105,7 @@ public sealed partial class ClaudeOAuthService
                 return candidate;
         }
 
-        return FindOnPath("claude.exe", "claude.cmd", "claude");
+        return UsageHelpers.FindOnPath("claude.exe", "claude.cmd", "claude");
     }
 
     public static ClaudeAccountSnapshot ReadAccountSnapshot()
@@ -274,12 +274,12 @@ public sealed partial class ClaudeOAuthService
         var root = doc.RootElement;
         var windows = new List<QuotaWindowInfo>();
 
-        TryAddWindow(root, "five_hour", "Current Session (5h)", windows);
-        TryAddWindow(root, "seven_day", "Weekly (All Models)", windows);
-        TryAddWindow(root, "seven_day_sonnet", "Weekly (Sonnet)", windows);
-        TryAddWindow(root, "seven_day_opus", "Weekly (Opus)", windows);
-        TryAddWindow(root, "seven_day_cowork", "Weekly (Cowork)", windows);
-        TryAddWindow(root, "seven_day_oauth_apps", "Weekly (OAuth Apps)", windows);
+        TryAddWindow(root, "five_hour", "Hourly (5h) Limit", 5.0, isSession: true, isWeekly: false, windows);
+        TryAddWindow(root, "seven_day", "Weekly Limit", 168.0, isSession: false, isWeekly: true, windows);
+        TryAddWindow(root, "seven_day_sonnet", "Weekly (Sonnet)", 168.0, isSession: false, isWeekly: false, windows);
+        TryAddWindow(root, "seven_day_opus", "Weekly (Opus)", 168.0, isSession: false, isWeekly: false, windows);
+        TryAddWindow(root, "seven_day_cowork", "Weekly (Cowork)", 168.0, isSession: false, isWeekly: false, windows);
+        TryAddWindow(root, "seven_day_oauth_apps", "Weekly (OAuth Apps)", 168.0, isSession: false, isWeekly: false, windows);
 
         if (root.TryGetProperty("limits", out var limits) && limits.ValueKind == JsonValueKind.Array)
         {
@@ -314,7 +314,9 @@ public sealed partial class ClaudeOAuthService
                     {
                         Label = label,
                         PercentLeft = Math.Clamp(100.0 - pct.Value, 0, 100),
-                        ResetText = UsageHelpers.FormatResetCountdown(resetTs)
+                        ResetText = UsageHelpers.FormatResetCountdown(resetTs),
+                        ResetsAtUtc = resetTs,
+                        WindowDurationHours = 168.0
                     });
                 }
             }
@@ -563,6 +565,9 @@ public sealed partial class ClaudeOAuthService
         JsonElement root,
         string propName,
         string label,
+        double durationHours,
+        bool isSession,
+        bool isWeekly,
         List<QuotaWindowInfo> windows)
     {
         if (!root.TryGetProperty(propName, out var win) || win.ValueKind != JsonValueKind.Object)
@@ -577,7 +582,11 @@ public sealed partial class ClaudeOAuthService
         {
             Label = label,
             PercentLeft = Math.Clamp(100.0 - usedPct.Value, 0, 100),
-            ResetText = UsageHelpers.FormatResetCountdown(resetTs)
+            ResetText = UsageHelpers.FormatResetCountdown(resetTs),
+            ResetsAtUtc = resetTs,
+            WindowDurationHours = durationHours,
+            IsSessionWindow = isSession,
+            IsWeeklyWindow = isWeekly
         });
     }
 
@@ -683,31 +692,6 @@ public sealed partial class ClaudeOAuthService
             return date.ToUniversalTime();
 
         return DateTimeOffset.UtcNow.AddMinutes(2);
-    }
-
-    private static string? FindOnPath(params string[] exeNames)
-    {
-        var pathVar = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(pathVar))
-            return null;
-
-        foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (var exe in exeNames)
-            {
-                try
-                {
-                    var candidate = Path.Combine(dir.Trim(), exe);
-                    if (File.Exists(candidate))
-                        return candidate;
-                }
-                catch
-                {
-                    // Ignore invalid PATH entries
-                }
-            }
-        }
-        return null;
     }
 
     private static string? FormatSubscriptionLabel(string? subscriptionType)

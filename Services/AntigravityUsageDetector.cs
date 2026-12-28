@@ -11,20 +11,22 @@ public sealed class AntigravityUsageDetector
         var report = new ToolUsageReport
         {
             Tool = ToolKind.Antigravity,
-            DisplayName = "Antigravity",
-            AccentColorHex = "#4F8CFF"
+            DisplayName = "Gemini",
+            Subtitle = "Antigravity",
+            AccentColorHex = "#29B6F6"
         };
 
-        var modelMap = new Dictionary<string, ModelUsageRecord>(StringComparer.OrdinalIgnoreCase);
+        var acc = new UsageScanAccumulator(ToolKind.Antigravity, "Gemini", range, now);
 
         var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var agyRoot = Path.Combine(userHome, ".gemini", "antigravity");
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var desktopExe = Path.Combine(localAppData, "Programs", "antigravity", "Antigravity.exe");
+        var agyCliPath = FindAgyCliPath();
 
         bool hasRoot = Directory.Exists(agyRoot);
         bool hasDesktop = File.Exists(desktopExe);
-        bool hasCli = UsageHelpers.ExistsOnPath("agy.exe", "agy.cmd", "agy");
+        bool hasCli = agyCliPath is not null;
 
         report.IsInstalled = hasRoot || hasDesktop || hasCli;
         report.IsActiveNow = UsageHelpers.IsAnyProcessRunning("Antigravity", "agy");
@@ -36,7 +38,6 @@ public sealed class AntigravityUsageDetector
             : new List<string>();
 
         int readableFiles = 0;
-        var activeConversations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var file in transcriptFiles)
         {
@@ -46,7 +47,6 @@ public sealed class AntigravityUsageDetector
                 var rel = Path.GetRelativePath(brainDir, file);
                 var convId = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).FirstOrDefault() ?? file;
 
-                bool anyInRange = false;
                 foreach (var line in UsageHelpers.ReadLinesShared(file))
                 {
                     try
@@ -70,27 +70,8 @@ public sealed class AntigravityUsageDetector
                         if (freshIn == 0 && cached == 0 && output == 0)
                             continue;
 
-                        if (!UsageHelpers.IsInRange(ts, range, now))
-                            continue;
-
-                        anyInRange = true;
                         var model = UsageHelpers.GetString(root, "model") ?? "gemini";
-
-                        if (!modelMap.TryGetValue(model, out var rec))
-                        {
-                            rec = new ModelUsageRecord
-                            {
-                                Tool = ToolKind.Antigravity,
-                                ToolName = "Antigravity",
-                                Model = model
-                            };
-                            modelMap[model] = rec;
-                        }
-
-                        rec.Turns++;
-                        rec.FreshInputTokens += freshIn;
-                        rec.CachedTokens += cached;
-                        rec.OutputTokens += output;
+                        acc.RecordTurn(ts, model, convId, freshIn, cached, output);
                     }
                     catch (JsonException)
                     {
@@ -99,8 +80,6 @@ public sealed class AntigravityUsageDetector
                 }
 
                 readableFiles++;
-                if (anyInRange)
-                    activeConversations.Add(convId);
             }
             catch
             {
@@ -124,21 +103,20 @@ public sealed class AntigravityUsageDetector
         }
 
         report.HasUsageData = transcriptFiles.Count > 0 || pbCount > 0;
-        report.SessionCount = activeConversations.Count;
 
-        TryLoadAgyCliQuota(report);
+        TryLoadAgyCliQuota(report, agyCliPath);
         if (report.QuotaWindows.Count == 0 && string.IsNullOrWhiteSpace(report.QuotaStatusMessage))
         {
             report.QuotaStatusMessage = hasCli
-                ? "Run 'agy usage' or check Antigravity → Settings → Models & Usage for live % limits."
-                : "Antigravity Desktop doesn't expose % limits externally — open Settings → Models & Usage in Antigravity.";
+                ? "Run 'agy' login or check Antigravity → Settings → Models & Usage for live % limits."
+                : "Antigravity Desktop doesn't expose % limits externally — install 'agy' CLI or check Settings → Models & Usage.";
         }
 
         if (transcriptFiles.Count > 0)
         {
             report.SourceSummary = $"{UsageHelpers.CompactPath(brainDir)} ({readableFiles} transcripts)";
-            if (pbCount > activeConversations.Count && range == TimeRange.AllTime)
-                report.SubStatusText = $"{pbCount} total saved conversations";
+            if (pbCount > 0)
+                report.SubStatusText = $"{pbCount} saved conversations";
         }
         else if (pbCount > 0)
         {
@@ -155,21 +133,42 @@ public sealed class AntigravityUsageDetector
             report.SourceSummary = $"Checked {UsageHelpers.CompactPath(agyRoot)}";
         }
 
-        UsageHelpers.FinalizeReport(report, modelMap, range);
+        acc.ApplyTo(report);
         return report;
     }
 
-    private static void TryLoadAgyCliQuota(ToolUsageReport report)
+    public static string? FindAgyCliPath()
     {
-        if (!UsageHelpers.ExistsOnPath("agy.exe", "agy.cmd", "agy"))
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var candidates = new[]
+        {
+            Path.Combine(localAppData, "agy", "bin", "agy.exe"),
+            Path.Combine(userHome, ".local", "bin", "agy.exe")
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        return UsageHelpers.FindOnPath("agy.exe", "agy.cmd", "agy");
+    }
+
+    private static void TryLoadAgyCliQuota(ToolUsageReport report, string? agyCliPath)
+    {
+        if (string.IsNullOrWhiteSpace(agyCliPath))
             return;
 
         try
         {
+            var isCmd = agyCliPath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                        agyCliPath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             var psi = new System.Diagnostics.ProcessStartInfo
             {
-                FileName = "agy",
-                Arguments = "usage --json",
+                FileName = isCmd ? "cmd.exe" : agyCliPath,
+                Arguments = isCmd ? $"/d /c \"\"{agyCliPath}\" usage --json\"" : "usage --json",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -178,38 +177,81 @@ public sealed class AntigravityUsageDetector
             using var proc = System.Diagnostics.Process.Start(psi);
             if (proc is null) return;
             var output = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(3000) || proc.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
+            if (!proc.WaitForExit(3500) || proc.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
                 return;
 
             using var doc = JsonDocument.Parse(output);
             var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Object)
+            if (root.ValueKind != JsonValueKind.Object)
+                return;
+
+            // T3 Code / agy CLI format: { status: "SUCCESS", command: { data: { groups: [{ name, buckets: [...] }] } } }
+            if (root.TryGetProperty("command", out var cmdEl) &&
+                cmdEl.ValueKind == JsonValueKind.Object &&
+                cmdEl.TryGetProperty("data", out var dataEl) &&
+                dataEl.ValueKind == JsonValueKind.Object &&
+                dataEl.TryGetProperty("groups", out var groupsEl) &&
+                groupsEl.ValueKind == JsonValueKind.Array)
             {
-                foreach (var prop in root.EnumerateObject())
+                foreach (var group in groupsEl.EnumerateArray())
                 {
-                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
-                    if (prop.Value.TryGetProperty("remainingFraction", out var frac) && frac.ValueKind == JsonValueKind.Number)
+                    var groupName = UsageHelpers.GetString(group, "name")?.Trim();
+                    if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    foreach (var bucket in buckets.EnumerateArray())
                     {
-                        var pct = Math.Clamp(frac.GetDouble() * 100.0, 0, 100);
-                        var reset = UsageHelpers.GetString(prop.Value, "resetTime");
+                        if (!bucket.TryGetProperty("remaining_fraction", out var frac) || frac.ValueKind != JsonValueKind.Number)
+                            continue;
+
+                        var win = UsageHelpers.GetString(bucket, "window")?.ToLowerInvariant();
+                        var bucketName = UsageHelpers.GetString(bucket, "name") ?? UsageHelpers.GetString(bucket, "id") ?? "Quota";
+                        var label = string.IsNullOrWhiteSpace(groupName) ? bucketName : $"{groupName} · {bucketName}";
+                        var resetTs = UsageHelpers.ParseTimestamp(bucket, "reset_time");
+                        bool is5h = win == "5h";
+                        bool isWeekly = win == "weekly";
+
                         report.QuotaWindows.Add(new QuotaWindowInfo
                         {
-                            Label = prop.Name,
-                            PercentLeft = pct,
-                            ResetText = reset
+                            Label = label,
+                            PercentLeft = Math.Clamp(frac.GetDouble() * 100.0, 0, 100),
+                            ResetText = UsageHelpers.FormatResetCountdown(resetTs),
+                            ResetsAtUtc = resetTs,
+                            WindowDurationHours = is5h ? 5.0 : (isWeekly ? 168.0 : 0),
+                            IsSessionWindow = is5h,
+                            IsWeeklyWindow = isWeekly
                         });
                     }
-                    else if (prop.Value.TryGetProperty("remainingPercent", out var rem) && rem.ValueKind == JsonValueKind.Number)
+                }
+                return;
+            }
+
+            // Legacy flat JSON fallback
+            foreach (var prop in root.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                var resetTs = UsageHelpers.ParseTimestamp(prop.Value, "resetTime", "reset_time");
+                var resetStr = UsageHelpers.FormatResetCountdown(resetTs) ?? UsageHelpers.GetString(prop.Value, "resetTime");
+
+                if (prop.Value.TryGetProperty("remainingFraction", out var frac) && frac.ValueKind == JsonValueKind.Number)
+                {
+                    report.QuotaWindows.Add(new QuotaWindowInfo
                     {
-                        var pct = Math.Clamp(rem.GetDouble(), 0, 100);
-                        var reset = UsageHelpers.GetString(prop.Value, "resetTime");
-                        report.QuotaWindows.Add(new QuotaWindowInfo
-                        {
-                            Label = prop.Name,
-                            PercentLeft = pct,
-                            ResetText = reset
-                        });
-                    }
+                        Label = prop.Name,
+                        PercentLeft = Math.Clamp(frac.GetDouble() * 100.0, 0, 100),
+                        ResetText = resetStr,
+                        ResetsAtUtc = resetTs
+                    });
+                }
+                else if (prop.Value.TryGetProperty("remainingPercent", out var rem) && rem.ValueKind == JsonValueKind.Number)
+                {
+                    report.QuotaWindows.Add(new QuotaWindowInfo
+                    {
+                        Label = prop.Name,
+                        PercentLeft = Math.Clamp(rem.GetDouble(), 0, 100),
+                        ResetText = resetStr,
+                        ResetsAtUtc = resetTs
+                    });
                 }
             }
         }

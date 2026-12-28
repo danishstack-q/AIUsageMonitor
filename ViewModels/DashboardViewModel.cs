@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
+using AIUsageMonitor.Controls;
 using AIUsageMonitor.Models;
 using AIUsageMonitor.Services;
 
@@ -23,24 +24,43 @@ public sealed class QuotaWindowViewModel
 
 public sealed class ToolCardViewModel : INotifyPropertyChanged
 {
+    private static readonly Brush PrimaryActionBg = FreezeBrush(Color.FromRgb(37, 99, 235));
+    private static readonly Brush PrimaryActionBorder = FreezeBrush(Color.FromRgb(59, 130, 246));
+    private static readonly Brush SecondaryActionBg = FreezeBrush(Color.FromRgb(22, 27, 38));
+    private static readonly Brush SecondaryActionBorder = FreezeBrush(Color.FromRgb(45, 55, 72));
+    private static readonly Brush WarnAmberBrush = FreezeBrush(Color.FromRgb(245, 158, 11));
+    private static readonly Brush LowRedBrush = FreezeBrush(Color.FromRgb(239, 68, 68));
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ToolKind Tool { get; }
     public string DisplayName { get; }
+    public string Subtitle { get; }
     public Brush AccentBrush { get; }
+    public Brush CardBorderBrush { get; }
+    public Brush BarAccentBrush { get; }
     public Brush AccentSoftBrush { get; }
 
     public string StatusText { get; private set; } = "Scanning...";
     public Brush StatusBgBrush { get; private set; } = Brushes.Transparent;
     public Brush StatusFgBrush { get; private set; } = Brushes.White;
     public string? SubStatusText { get; private set; }
-    public Visibility SubStatusVisibility => string.IsNullOrWhiteSpace(SubStatusText) ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility SubStatusVisibility => string.IsNullOrWhiteSpace(SubStatusText) ? Visibility.Hidden : Visibility.Visible;
 
-    private static readonly Brush PrimaryActionBg = FreezeBrush(Color.FromRgb(37, 99, 235));
-    private static readonly Brush PrimaryActionBorder = FreezeBrush(Color.FromRgb(59, 130, 246));
-    private static readonly Brush SecondaryActionBg = FreezeBrush(Color.FromRgb(30, 41, 59));
-    private static readonly Brush SecondaryActionBorder = FreezeBrush(Color.FromRgb(51, 65, 85));
+    // 3 Hero KPIs requested by user
+    public string EstimatedHoursLeftDisplay { get; private set; } = "—";
+    public string EstimatedHoursLeftSubtext { get; private set; } = "Scanning...";
+    public string EstimatedHoursTooltip { get; private set; } = "Estimated remaining hours at current burn rate";
 
+    public string SessionTokensDisplay { get; private set; } = "0";
+    public string SessionTokensSubtext { get; private set; } = "5h session";
+    public string SessionTokensTooltip { get; private set; } = "Tokens spent in current 5-hour session window";
+
+    public string WeekTokensDisplay { get; private set; } = "0";
+    public string WeekTokensSubtext { get; private set; } = "This week (7d)";
+    public string WeekTokensTooltip { get; private set; } = "Tokens spent in the last 7 days";
+
+    // Usage Left Bars (Hourly / 5h & Weekly)
     public ObservableCollection<QuotaWindowViewModel> QuotaWindows { get; } = new();
     public Visibility QuotaBarsVisibility => QuotaWindows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string? QuotaStatusMessage { get; private set; }
@@ -51,36 +71,36 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    public bool ShowClaudeAuthControls => Tool == ToolKind.Claude;
-    public Visibility ClaudeAuthControlsVisibility => ShowClaudeAuthControls ? Visibility.Visible : Visibility.Collapsed;
-    public bool IsClaudeConnected { get; private set; }
-    public bool IsClaudeConnecting { get; private set; }
-    public bool ClaudeNeedsReconnect { get; private set; }
-    public bool HasLiveQuotaResult => _liveClaudeResult is not null;
-    public string ClaudeAuthButtonText => IsClaudeConnecting
+    // Separate Charts per card
+    public ObservableCollection<HourlyTokenBucket> HourlyBuckets { get; } = new();
+    public string HourlyChartSummary { get; private set; } = "24h activity";
+    public ObservableCollection<PieSliceViewModel> PieSlices { get; } = new();
+    public string PieChartTitle { get; private set; } = "WEEK SHARE";
+
+    // Account Connect / Reconnect / Sign Out controls (Claude & ChatGPT)
+    public bool SupportsOAuthConnect => Tool == ToolKind.Claude || Tool == ToolKind.Codex;
+    public Visibility AuthControlsVisibility => SupportsOAuthConnect ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsAccountConnected { get; private set; }
+    public bool IsConnecting { get; private set; }
+    public bool NeedsReconnect { get; private set; }
+    public bool HasLiveQuotaResult { get; private set; }
+    public string AuthButtonText => IsConnecting
         ? "Cancel"
-        : (!IsClaudeConnected ? "Connect Claude" : "Reconnect");
-    public Brush ClaudeAuthButtonBgBrush => !IsClaudeConnecting && (!IsClaudeConnected || ClaudeNeedsReconnect)
+        : (!IsAccountConnected ? "Connect" : "Reconnect");
+    public Brush AuthButtonBgBrush => !IsConnecting && (!IsAccountConnected || NeedsReconnect)
         ? PrimaryActionBg
         : SecondaryActionBg;
-    public Brush ClaudeAuthButtonBorderBrush => !IsClaudeConnecting && (!IsClaudeConnected || ClaudeNeedsReconnect)
+    public Brush AuthButtonBorderBrush => !IsConnecting && (!IsAccountConnected || NeedsReconnect)
         ? PrimaryActionBorder
         : SecondaryActionBorder;
-    public Visibility ClaudeDisconnectVisibility => ShowClaudeAuthControls && IsClaudeConnected && !IsClaudeConnecting
+    public Visibility DisconnectVisibility => SupportsOAuthConnect && IsAccountConnected && !IsConnecting
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    public event Action? ClaudeConnectRequested;
-    public event Action? ClaudeDisconnectRequested;
+    public event Action? ConnectRequested;
+    public event Action? DisconnectRequested;
 
-    public string TotalTokensDisplay { get; private set; } = "0";
-    public string TotalTokensExact { get; private set; } = "0 tokens";
-    public string FreshInputDisplay { get; private set; } = "0";
-    public string CachedDisplay { get; private set; } = "0";
-    public string OutputDisplay { get; private set; } = "0";
-    public string SessionsTurnsDisplay { get; private set; } = "0 sessions · 0 turns";
-    public string TopModelDisplay { get; private set; } = "—";
-    public string LastActivityDisplay { get; private set; } = "Never";
+    // Footer metadata
     public string SourceSummary { get; private set; } = "";
     public string? SourcePath { get; private set; }
     public bool CanOpenSource => !string.IsNullOrWhiteSpace(SourcePath) && Directory.Exists(SourcePath);
@@ -88,26 +108,30 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public string? Note { get; private set; }
     public Visibility NoteVisibility => string.IsNullOrWhiteSpace(Note) ? Visibility.Collapsed : Visibility.Visible;
 
-    // Split bar grid star lengths
-    public GridLength FreshBarWidth { get; private set; } = new(1, GridUnitType.Star);
-    public GridLength CachedBarWidth { get; private set; } = new(0, GridUnitType.Star);
-    public GridLength OutputBarWidth { get; private set; } = new(0, GridUnitType.Star);
-    public Visibility BarVisibility { get; private set; } = Visibility.Collapsed;
+    private ToolUsageReport? _lastReport;
+    private List<QuotaWindowInfo>? _liveQuotaWindows;
+    private string? _liveQuotaStatus;
+    private string? _liveAccountSummary;
+    private string? _connectingStatusMessage;
 
-    public ToolCardViewModel(ToolKind tool, string displayName, string accentHex)
+    public ToolCardViewModel(ToolKind tool, string displayName, string subtitle, string accentHex)
     {
         Tool = tool;
         DisplayName = displayName;
+        Subtitle = subtitle;
+
         var color = (Color)ColorConverter.ConvertFromString(accentHex);
-        AccentBrush = new SolidColorBrush(color);
-        AccentBrush.Freeze();
-        var soft = Color.FromArgb(34, color.R, color.G, color.B);
-        AccentSoftBrush = new SolidColorBrush(soft);
-        AccentSoftBrush.Freeze();
+        AccentBrush = FreezeBrush(color);
+        AccentSoftBrush = FreezeBrush(Color.FromArgb(30, color.R, color.G, color.B));
+
+        CardBorderBrush = CreateCardBorderBrush(tool);
+        BarAccentBrush = CreateBarAccentBrush(tool);
     }
 
     public void UpdateFrom(ToolUsageReport report)
     {
+        _lastReport = report;
+
         StatusText = report.StatusText;
         (StatusBgBrush, StatusFgBrush) = report.StatusText switch
         {
@@ -117,144 +141,145 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
             _ => (FreezeBrush(Color.FromArgb(40, 148, 163, 184)), FreezeBrush(Color.FromRgb(148, 163, 184)))
         };
 
-        SubStatusText = report.SubStatusText;
-        if (Tool == ToolKind.Claude && _liveClaudeResult is not null)
-        {
-            if (string.IsNullOrWhiteSpace(SubStatusText) && !string.IsNullOrWhiteSpace(_liveClaudeResult.AccountSummary))
-                SubStatusText = _liveClaudeResult.AccountSummary;
+        SubStatusText = !string.IsNullOrWhiteSpace(_liveAccountSummary)
+            ? _liveAccountSummary
+            : report.SubStatusText;
 
-            QuotaStatusMessage = IsClaudeConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
+        // Session & Week token KPIs
+        SessionTokensDisplay = UsageHelpers.FormatTokens(report.SessionTokens);
+        SessionTokensSubtext = report.SessionTokens > 0
+            ? "5h window"
+            : (report.LatestConversationTokens > 0
+                ? $"Last chat: {UsageHelpers.FormatTokens(report.LatestConversationTokens)}"
+                : "5h window");
+        SessionTokensTooltip = $"{report.SessionTokens:N0} tokens in the last 5h" +
+            (report.LatestConversationTokens > 0
+                ? $"\nLatest 24h chat: {report.LatestConversationTokens:N0} tokens"
+                : "");
+
+        WeekTokensDisplay = UsageHelpers.FormatTokens(report.WeekTokens);
+        WeekTokensSubtext = report.SessionCount > 0
+            ? $"{report.SessionCount:N0} sessions · {UsageHelpers.FormatRelativeTime(report.LastActivityUtc)}"
+            : "This week (7d)";
+        WeekTokensTooltip = $"{report.WeekTokens:N0} tokens in the last 7 days";
+
+        // 24h Hourly graph
+        HourlyBuckets.Clear();
+        foreach (var b in report.HourlyBuckets24h)
+            HourlyBuckets.Add(b);
+
+        long peakHour = report.HourlyBuckets24h.Count > 0 ? report.HourlyBuckets24h.Max(b => b.Tokens) : 0;
+        HourlyChartSummary = peakHour > 0
+            ? $"Peak {UsageHelpers.FormatTokens(peakHour)}/hr · 1h {UsageHelpers.FormatTokens(report.LastHourTokens)}"
+            : "No activity in last 24h";
+
+        // Pie chart (Weekly model share or token split)
+        BuildPieSlices(report);
+
+        // Quota bars + Estimated Hours Left
+        IReadOnlyList<QuotaWindowInfo> activeWindows;
+        if (_liveQuotaWindows is { Count: > 0 })
+        {
+            activeWindows = _liveQuotaWindows;
+            QuotaStatusMessage = IsConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
                 ? _connectingStatusMessage
-                : _liveClaudeResult.StatusMessage;
-            ApplyQuotaWindows(_liveClaudeResult.Windows);
+                : _liveQuotaStatus;
+        }
+        else if (HasLiveQuotaResult)
+        {
+            activeWindows = report.QuotaWindows;
+            QuotaStatusMessage = IsConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
+                ? _connectingStatusMessage
+                : (_liveQuotaStatus ?? report.QuotaStatusMessage);
         }
         else
         {
-            QuotaStatusMessage = IsClaudeConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
+            activeWindows = report.QuotaWindows;
+            QuotaStatusMessage = IsConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
                 ? _connectingStatusMessage
                 : report.QuotaStatusMessage;
-            ApplyQuotaWindows(report.QuotaWindows);
         }
 
-        TotalTokensDisplay = UsageHelpers.FormatTokens(report.TotalTokens);
-        TotalTokensExact = $"{report.TotalTokens:N0} total tokens";
-        FreshInputDisplay = UsageHelpers.FormatTokens(report.FreshInputTokens);
-        CachedDisplay = UsageHelpers.FormatTokens(report.CachedTokens);
-        OutputDisplay = UsageHelpers.FormatTokens(report.OutputTokens);
-        SessionsTurnsDisplay = $"{report.SessionCount:N0} sessions · {report.TurnCount:N0} turns";
-        TopModelDisplay = report.TopModel;
-        LastActivityDisplay = UsageHelpers.FormatRelativeTime(report.LastActivityUtc);
+        ApplyQuotaWindows(activeWindows);
+        UpdateEstimatedHoursLeft(activeWindows, report.LastHourTokens);
+
         SourceSummary = report.SourceSummary;
         SourcePath = report.SourcePath;
         Note = report.Note;
 
-        long total = report.TotalTokens;
-        if (total > 0)
-        {
-            BarVisibility = Visibility.Visible;
-            FreshBarWidth = new GridLength(Math.Max(0.01, (double)report.FreshInputTokens / total), GridUnitType.Star);
-            CachedBarWidth = new GridLength(Math.Max(0.0, (double)report.CachedTokens / total), GridUnitType.Star);
-            OutputBarWidth = new GridLength(Math.Max(0.01, (double)report.OutputTokens / total), GridUnitType.Star);
-        }
-        else
-        {
-            BarVisibility = Visibility.Collapsed;
-            FreshBarWidth = new GridLength(1, GridUnitType.Star);
-            CachedBarWidth = new GridLength(0, GridUnitType.Star);
-            OutputBarWidth = new GridLength(0, GridUnitType.Star);
-        }
-
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
     }
 
-    private ClaudeQuotaSyncResult? _liveClaudeResult;
-    private string? _connectingStatusMessage;
-
-    public void ApplyClaudeSyncResult(ClaudeQuotaSyncResult result, bool keepExistingWindowsOnFailure)
+    public void ApplyLiveQuota(
+        bool isConnected,
+        bool needsReconnect,
+        bool keepExistingOnFailure,
+        string statusMessage,
+        string? accountSummary,
+        List<QuotaWindowInfo> windows)
     {
-        if (keepExistingWindowsOnFailure &&
-            result.Windows.Count == 0 &&
-            _liveClaudeResult is { Windows.Count: > 0 } cached)
-        {
-            _liveClaudeResult = result with { Windows = cached.Windows };
-        }
-        else
-        {
-            _liveClaudeResult = result;
-        }
+        HasLiveQuotaResult = true;
+        IsAccountConnected = isConnected;
+        NeedsReconnect = needsReconnect;
 
-        IsClaudeConnected = _liveClaudeResult.IsConnected;
-        ClaudeNeedsReconnect = _liveClaudeResult.NeedsReconnect;
+        if (!(keepExistingOnFailure && windows.Count == 0 && _liveQuotaWindows is { Count: > 0 }))
+            _liveQuotaWindows = windows;
 
-        if (!IsClaudeConnecting)
-            QuotaStatusMessage = _liveClaudeResult.StatusMessage;
+        _liveQuotaStatus = statusMessage;
+        if (!string.IsNullOrWhiteSpace(accountSummary))
+            _liveAccountSummary = accountSummary;
+        else if (!isConnected)
+            _liveAccountSummary = null;
 
-        if (!string.IsNullOrWhiteSpace(_liveClaudeResult.AccountSummary))
-            SubStatusText = _liveClaudeResult.AccountSummary;
+        if (!IsConnecting)
+            QuotaStatusMessage = _liveQuotaStatus;
 
-        ApplyQuotaWindows(_liveClaudeResult.Windows);
-        NotifyClaudeQuotaAndAuthProperties();
+        if (!string.IsNullOrWhiteSpace(_liveAccountSummary))
+            SubStatusText = _liveAccountSummary;
+
+        var activeWindows = _liveQuotaWindows ?? new List<QuotaWindowInfo>();
+        ApplyQuotaWindows(activeWindows);
+        UpdateEstimatedHoursLeft(activeWindows, _lastReport?.LastHourTokens ?? 0);
+        NotifyDynamicProperties();
     }
 
-    public void SetClaudeConnectingState(bool isConnecting, string? message)
+    public void ClearLiveQuota(string disconnectedMessage)
     {
-        IsClaudeConnecting = isConnecting;
+        HasLiveQuotaResult = false;
+        IsAccountConnected = false;
+        NeedsReconnect = false;
+        _liveQuotaWindows = null;
+        _liveQuotaStatus = disconnectedMessage;
+        _liveAccountSummary = null;
+
+        if (!IsConnecting)
+            QuotaStatusMessage = disconnectedMessage;
+
+        var fallbackWindows = _lastReport?.QuotaWindows ?? new List<QuotaWindowInfo>();
+        ApplyQuotaWindows(fallbackWindows);
+        UpdateEstimatedHoursLeft(fallbackWindows, _lastReport?.LastHourTokens ?? 0);
+        NotifyDynamicProperties();
+    }
+
+    public void SetConnectingState(bool isConnecting, string? message)
+    {
+        IsConnecting = isConnecting;
         _connectingStatusMessage = message;
         if (!string.IsNullOrWhiteSpace(message))
             QuotaStatusMessage = message;
-        NotifyClaudeQuotaAndAuthProperties();
+        NotifyDynamicProperties();
     }
 
     public void SetTransientQuotaMessage(string message)
     {
+        _liveQuotaStatus = message;
         QuotaStatusMessage = message;
-        NotifyClaudeQuotaAndAuthProperties();
+        NotifyDynamicProperties();
     }
 
-    private void NotifyClaudeQuotaAndAuthProperties()
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusText)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusVisibility)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaWindows)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaBarsVisibility)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessage)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessageVisibility)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaFooterVisibility)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsClaudeConnected)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsClaudeConnecting)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeNeedsReconnect)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeAuthButtonText)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeAuthButtonBgBrush)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeAuthButtonBorderBrush)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ClaudeDisconnectVisibility)));
-    }
+    public void RequestConnectOrCancel() => ConnectRequested?.Invoke();
 
-    private void ApplyQuotaWindows(IEnumerable<QuotaWindowInfo> windows)
-    {
-        QuotaWindows.Clear();
-        foreach (var q in windows)
-        {
-            double clamped = Math.Clamp(q.PercentLeft, 0, 100);
-            var barColor = clamped >= 50
-                ? Color.FromRgb(16, 185, 129)
-                : clamped >= 20
-                    ? Color.FromRgb(245, 158, 11)
-                    : Color.FromRgb(239, 68, 68);
-            QuotaWindows.Add(new QuotaWindowViewModel
-            {
-                Label = q.Label,
-                PercentLeftText = $"{clamped:0.#}% left",
-                ResetText = q.ResetText,
-                FillWidth = new GridLength(Math.Max(0.001, clamped), GridUnitType.Star),
-                RestWidth = new GridLength(Math.Max(0.001, 100.0 - clamped), GridUnitType.Star),
-                BarBrush = FreezeBrush(barColor)
-            });
-        }
-    }
-
-    public void RequestClaudeConnectOrCancel() => ClaudeConnectRequested?.Invoke();
-
-    public void RequestClaudeDisconnect() => ClaudeDisconnectRequested?.Invoke();
+    public void RequestDisconnect() => DisconnectRequested?.Invoke();
 
     public void OpenSourceFolder()
     {
@@ -275,6 +300,236 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
         }
     }
 
+    private void UpdateEstimatedHoursLeft(IEnumerable<QuotaWindowInfo> windows, long lastHourTokens)
+    {
+        var (display, subtext) = UsageHelpers.EstimateHoursLeft(windows, lastHourTokens);
+        EstimatedHoursLeftDisplay = display;
+        EstimatedHoursLeftSubtext = subtext;
+        EstimatedHoursTooltip = $"Burn estimate: {display} ({subtext})\nLast 60m token burn: {lastHourTokens:N0} tokens/hr";
+    }
+
+    private void ApplyQuotaWindows(IEnumerable<QuotaWindowInfo> windows)
+    {
+        QuotaWindows.Clear();
+        var ordered = windows
+            .OrderByDescending(w => w.IsSessionWindow)
+            .ThenByDescending(w => w.IsWeeklyWindow);
+
+        foreach (var q in ordered)
+        {
+            double clamped = Math.Clamp(q.PercentLeft, 0, 100);
+            Brush barBrush = clamped < 20
+                ? LowRedBrush
+                : clamped < 45
+                    ? WarnAmberBrush
+                    : BarAccentBrush;
+
+            QuotaWindows.Add(new QuotaWindowViewModel
+            {
+                Label = q.Label,
+                PercentLeftText = $"{clamped:0.#}% left",
+                ResetText = q.ResetText,
+                FillWidth = new GridLength(Math.Max(0.001, clamped), GridUnitType.Star),
+                RestWidth = new GridLength(Math.Max(0.001, 100.0 - clamped), GridUnitType.Star),
+                BarBrush = barBrush
+            });
+        }
+    }
+
+    private void BuildPieSlices(ToolUsageReport report)
+    {
+        PieSlices.Clear();
+        var palette = GetPiePalette(Tool);
+
+        var sourceModels = report.WeeklyModels.Count > 0 ? report.WeeklyModels : report.Models;
+        long total = sourceModels.Sum(m => m.TotalTokens);
+
+        if (total <= 0)
+        {
+            PieChartTitle = "WEEK SHARE";
+            return;
+        }
+
+        if (sourceModels.Count >= 2)
+        {
+            PieChartTitle = report.WeeklyModels.Count > 0 ? "WEEK MODEL SHARE" : "MODEL SHARE";
+            var top3 = sourceModels.Take(3).ToList();
+            long otherTokens = sourceModels.Skip(3).Sum(m => m.TotalTokens);
+
+            for (int i = 0; i < top3.Count; i++)
+            {
+                var m = top3[i];
+                double pct = (double)m.TotalTokens / total * 100.0;
+                var (fill, textBrush) = palette[i % palette.Length];
+                PieSlices.Add(new PieSliceViewModel
+                {
+                    Label = ShortenModelName(m.Model),
+                    Percent = pct,
+                    PercentDisplay = $"{pct:0.#}%",
+                    Tooltip = $"{m.Model}: {UsageHelpers.FormatTokens(m.TotalTokens)} ({pct:0.#}%)",
+                    SliceBrush = fill,
+                    LabelTextBrush = textBrush
+                });
+            }
+
+            if (otherTokens > 0)
+            {
+                double pct = (double)otherTokens / total * 100.0;
+                var (fill, textBrush) = palette[3];
+                PieSlices.Add(new PieSliceViewModel
+                {
+                    Label = "Other",
+                    Percent = pct,
+                    PercentDisplay = $"{pct:0.#}%",
+                    Tooltip = $"Other models: {UsageHelpers.FormatTokens(otherTokens)} ({pct:0.#}%)",
+                    SliceBrush = fill,
+                    LabelTextBrush = textBrush
+                });
+            }
+            return;
+        }
+
+        // Single-model week: break down by Input / Cached / Output so pie chart shows meaningful proportions
+        PieChartTitle = $"{ShortenModelName(sourceModels[0].Model).ToUpperInvariant()} SPLIT";
+        long fresh = sourceModels.Sum(m => m.FreshInputTokens);
+        long cached = sourceModels.Sum(m => m.CachedTokens);
+        long output = sourceModels.Sum(m => m.OutputTokens);
+        long splitTotal = Math.Max(1, fresh + cached + output);
+
+        var parts = new (string Name, long Val)[]
+        {
+            ("Cached", cached),
+            ("New Input", fresh),
+            ("Output", output)
+        };
+
+        int idx = 0;
+        foreach (var (name, val) in parts.Where(p => p.Val > 0).OrderByDescending(p => p.Val))
+        {
+            double pct = (double)val / splitTotal * 100.0;
+            var (fill, textBrush) = palette[idx % palette.Length];
+            PieSlices.Add(new PieSliceViewModel
+            {
+                Label = name,
+                Percent = pct,
+                PercentDisplay = $"{pct:0.#}%",
+                Tooltip = $"{name}: {UsageHelpers.FormatTokens(val)} ({pct:0.#}%)",
+                SliceBrush = fill,
+                LabelTextBrush = textBrush
+            });
+            idx++;
+        }
+    }
+
+    private void NotifyDynamicProperties()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EstimatedHoursLeftDisplay)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EstimatedHoursLeftSubtext)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EstimatedHoursTooltip)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaWindows)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaBarsVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessageVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaFooterVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAccountConnected)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsConnecting)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NeedsReconnect)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonBgBrush)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonBorderBrush)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisconnectVisibility)));
+    }
+
+    private static string ShortenModelName(string model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            return "unknown";
+        var s = model.Trim();
+        if (s.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
+            s = s["claude-".Length..];
+        if (s.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
+            s = "g-" + s["gemini-".Length..];
+        // Strip trailing 8-digit date suffix like -20251001
+        if (s.Length > 9 && s[^9] == '-' && s[^8..].All(char.IsDigit))
+            s = s[..^9];
+        return s;
+    }
+
+    private static (Brush Fill, Brush TextBrush)[] GetPiePalette(ToolKind tool) => tool switch
+    {
+        ToolKind.Claude => new[]
+        {
+            (FreezeBrush(Color.FromRgb(255, 107, 26)), (Brush)Brushes.White),
+            (FreezeBrush(Color.FromRgb(224, 122, 95)), Brushes.White),
+            (FreezeBrush(Color.FromRgb(233, 180, 114)), FreezeBrush(Color.FromRgb(10, 10, 14))),
+            (FreezeBrush(Color.FromRgb(252, 211, 77)), FreezeBrush(Color.FromRgb(10, 10, 14)))
+        },
+        ToolKind.Antigravity => new[]
+        {
+            (FreezeBrush(Color.FromRgb(41, 182, 246)), (Brush)Brushes.White),
+            (FreezeBrush(Color.FromRgb(0, 71, 171)), Brushes.White),
+            (FreezeBrush(Color.FromRgb(74, 222, 168)), FreezeBrush(Color.FromRgb(10, 10, 14))),
+            (FreezeBrush(Color.FromRgb(255, 138, 128)), FreezeBrush(Color.FromRgb(10, 10, 14)))
+        },
+        _ => new[]
+        {
+            (FreezeBrush(Color.FromRgb(82, 82, 91)), (Brush)Brushes.White),
+            (FreezeBrush(Color.FromRgb(244, 244, 245)), FreezeBrush(Color.FromRgb(10, 10, 14))),
+            (FreezeBrush(Color.FromRgb(16, 232, 138)), FreezeBrush(Color.FromRgb(10, 10, 14))),
+            (FreezeBrush(Color.FromRgb(5, 150, 105)), Brushes.White)
+        }
+    };
+
+    private static Brush CreateCardBorderBrush(ToolKind tool)
+    {
+        var brush = tool switch
+        {
+            ToolKind.Claude => new LinearGradientBrush(
+                Color.FromRgb(255, 75, 43),
+                Color.FromRgb(245, 158, 11),
+                new Point(0, 0),
+                new Point(1, 1)),
+            ToolKind.Antigravity => new LinearGradientBrush(
+                Color.FromRgb(0, 229, 255),
+                Color.FromRgb(37, 99, 235),
+                new Point(0, 0),
+                new Point(1, 1)),
+            _ => new LinearGradientBrush(
+                Color.FromRgb(134, 239, 172),
+                Color.FromRgb(5, 150, 105),
+                new Point(0, 0),
+                new Point(1, 1))
+        };
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush CreateBarAccentBrush(ToolKind tool)
+    {
+        var brush = tool switch
+        {
+            ToolKind.Claude => new LinearGradientBrush(
+                Color.FromRgb(255, 107, 26),
+                Color.FromRgb(245, 158, 11),
+                new Point(0, 0),
+                new Point(1, 1)),
+            ToolKind.Antigravity => new LinearGradientBrush(
+                Color.FromRgb(41, 182, 246),
+                Color.FromRgb(37, 99, 235),
+                new Point(0, 0),
+                new Point(1, 1)),
+            _ => new LinearGradientBrush(
+                Color.FromRgb(16, 232, 138),
+                Color.FromRgb(5, 150, 105),
+                new Point(0, 0),
+                new Point(1, 1))
+        };
+        brush.Freeze();
+        return brush;
+    }
+
     private static Brush FreezeBrush(Color color)
     {
         var b = new SolidColorBrush(color);
@@ -283,61 +538,28 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     }
 }
 
-public sealed class ModelRowViewModel
-{
-    public ToolKind Tool { get; init; }
-    public string ToolName { get; init; } = "";
-    public Brush ToolDotBrush { get; init; } = Brushes.Gray;
-    public string Model { get; init; } = "";
-    public string Turns { get; init; } = "";
-    public string FreshInput { get; init; } = "";
-    public string Cached { get; init; } = "";
-    public string Output { get; init; } = "";
-    public string Total { get; init; } = "";
-}
-
 public sealed class DashboardViewModel : INotifyPropertyChanged
 {
     private readonly UsageScannerService _scanner = new();
     private readonly ClaudeOAuthService _claudeOAuth = new();
-    private TimeRange _selectedRange = TimeRange.ThirtyDays;
+    private readonly CodexOAuthService _codexOAuth = new();
     private bool _isScanning;
-    private bool _isSyncingClaudeQuota;
+    private bool _isSyncingLiveQuotas;
     private bool _autoRefresh = true;
+
     private string? _lastClaudeTokenFingerprint;
     private DateTimeOffset? _claudeRateLimitedUntilUtc;
+    private string? _lastCodexTokenFingerprint;
+    private DateTimeOffset? _codexRateLimitedUntilUtc;
+
     private CancellationTokenSource? _claudeConnectCts;
+    private CancellationTokenSource? _codexConnectCts;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ToolCardViewModel ClaudeCard { get; } = new(ToolKind.Claude, "Claude", "#D97757");
-    public ToolCardViewModel AntigravityCard { get; } = new(ToolKind.Antigravity, "Antigravity", "#4F8CFF");
-    public ToolCardViewModel CodexCard { get; } = new(ToolKind.Codex, "Codex", "#10B981");
-
-    public ObservableCollection<ModelRowViewModel> TopModels { get; } = new();
-
-    public TimeRange SelectedRange
-    {
-        get => _selectedRange;
-        set
-        {
-            if (_selectedRange != value)
-            {
-                _selectedRange = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsTodaySelected));
-                OnPropertyChanged(nameof(IsSevenDaysSelected));
-                OnPropertyChanged(nameof(IsThirtyDaysSelected));
-                OnPropertyChanged(nameof(IsAllTimeSelected));
-                _ = RefreshAsync();
-            }
-        }
-    }
-
-    public bool IsTodaySelected => SelectedRange == TimeRange.Today;
-    public bool IsSevenDaysSelected => SelectedRange == TimeRange.SevenDays;
-    public bool IsThirtyDaysSelected => SelectedRange == TimeRange.ThirtyDays;
-    public bool IsAllTimeSelected => SelectedRange == TimeRange.AllTime;
+    public ToolCardViewModel ClaudeCard { get; } = new(ToolKind.Claude, "Claude", "Claude Code", "#FF6B1A");
+    public ToolCardViewModel GeminiCard { get; } = new(ToolKind.Antigravity, "Gemini", "Antigravity", "#29B6F6");
+    public ToolCardViewModel ChatGptCard { get; } = new(ToolKind.Codex, "ChatGPT", "Codex", "#10E88A");
 
     public bool AutoRefresh
     {
@@ -362,14 +584,12 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
     }
 
-    public string SummaryTotalTokens { get; private set; } = "—";
-    public string SummarySplit { get; private set; } = "Scanning local usage logs...";
-    public string SummarySessions { get; private set; } = "0 sessions";
-    public string SummaryActive { get; private set; } = "0 active";
+    public string SummarySessionTokens { get; private set; } = "—";
+    public string SummaryWeekTokens { get; private set; } = "—";
+    public string SummaryActive { get; private set; } = "Idle";
     public string LastUpdatedText { get; private set; } = "Updating...";
-    public Visibility EmptyModelsVisibility => TopModels.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    public async Task RefreshAsync(bool includeLiveClaudeQuota = false)
+    public async Task RefreshAsync(bool includeLiveOAuthQuota = false)
     {
         if (IsScanning)
             return;
@@ -377,7 +597,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         IsScanning = true;
         try
         {
-            var snapshot = await _scanner.ScanAsync(SelectedRange);
+            var snapshot = await _scanner.ScanAsync(TimeRange.SevenDays);
 
             foreach (var report in snapshot.Tools)
             {
@@ -387,60 +607,32 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                         ClaudeCard.UpdateFrom(report);
                         break;
                     case ToolKind.Antigravity:
-                        AntigravityCard.UpdateFrom(report);
+                        GeminiCard.UpdateFrom(report);
                         break;
                     case ToolKind.Codex:
-                        CodexCard.UpdateFrom(report);
+                        ChatGptCard.UpdateFrom(report);
                         break;
                 }
             }
 
-            SummaryTotalTokens = UsageHelpers.FormatTokens(snapshot.TotalTokens);
-            SummarySplit = $"Input {UsageHelpers.FormatTokens(snapshot.TotalFreshInput)}  ·  Cached {UsageHelpers.FormatTokens(snapshot.TotalCached)}  ·  Output {UsageHelpers.FormatTokens(snapshot.TotalOutput)}";
-            SummarySessions = $"{snapshot.TotalSessions:N0} sessions · {snapshot.TotalTurns:N0} turns";
+            long totalSession = snapshot.Tools.Sum(t => t.SessionTokens);
+            long totalWeek = snapshot.Tools.Sum(t => t.WeekTokens);
+
+            SummarySessionTokens = UsageHelpers.FormatTokens(totalSession);
+            SummaryWeekTokens = UsageHelpers.FormatTokens(totalWeek);
             SummaryActive = snapshot.ActiveToolCount > 0
-                ? $"{snapshot.ActiveToolCount} active now"
+                ? $"{snapshot.ActiveToolCount} active"
                 : "Idle";
             LastUpdatedText = $"Updated {snapshot.CapturedAt:h:mm:ss tt}";
 
-            TopModels.Clear();
-            var allModels = snapshot.Tools
-                .SelectMany(t => t.Models.Select(m => (Tool: t, Model: m)))
-                .OrderByDescending(x => x.Model.TotalTokens)
-                .ThenByDescending(x => x.Model.Turns)
-                .Take(12);
-
-            foreach (var item in allModels)
-            {
-                var color = (Color)ColorConverter.ConvertFromString(item.Tool.AccentColorHex);
-                var brush = new SolidColorBrush(color);
-                brush.Freeze();
-                TopModels.Add(new ModelRowViewModel
-                {
-                    Tool = item.Tool.Tool,
-                    ToolName = item.Tool.DisplayName,
-                    ToolDotBrush = brush,
-                    Model = item.Model.Model,
-                    Turns = item.Model.Turns > 0 ? item.Model.Turns.ToString("N0") : "—",
-                    FreshInput = UsageHelpers.FormatTokens(item.Model.FreshInputTokens),
-                    Cached = UsageHelpers.FormatTokens(item.Model.CachedTokens),
-                    Output = UsageHelpers.FormatTokens(item.Model.OutputTokens),
-                    Total = UsageHelpers.FormatTokens(item.Model.TotalTokens)
-                });
-            }
-
-            OnPropertyChanged(nameof(SummaryTotalTokens));
-            OnPropertyChanged(nameof(SummarySplit));
-            OnPropertyChanged(nameof(SummarySessions));
+            OnPropertyChanged(nameof(SummarySessionTokens));
+            OnPropertyChanged(nameof(SummaryWeekTokens));
             OnPropertyChanged(nameof(SummaryActive));
             OnPropertyChanged(nameof(LastUpdatedText));
-            OnPropertyChanged(nameof(EmptyModelsVisibility));
         }
         catch (Exception ex)
         {
-            SummarySplit = $"Scan error: {ex.Message}";
-            LastUpdatedText = "Scan failed";
-            OnPropertyChanged(nameof(SummarySplit));
+            LastUpdatedText = $"Scan error: {ex.Message}";
             OnPropertyChanged(nameof(LastUpdatedText));
         }
         finally
@@ -448,6 +640,29 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             IsScanning = false;
         }
 
+        await SyncLiveOAuthQuotasAsync(refreshExisting: includeLiveOAuthQuota, ignoreRateLimit: includeLiveOAuthQuota);
+    }
+
+    public async Task SyncLiveOAuthQuotasAsync(bool refreshExisting = false, bool ignoreRateLimit = false)
+    {
+        if (_isSyncingLiveQuotas)
+            return;
+
+        _isSyncingLiveQuotas = true;
+        try
+        {
+            var claudeTask = SyncClaudeQuotaInternalAsync(refreshExisting, ignoreRateLimit);
+            var codexTask = SyncCodexQuotaInternalAsync(refreshExisting, ignoreRateLimit);
+            await Task.WhenAll(claudeTask, codexTask);
+        }
+        finally
+        {
+            _isSyncingLiveQuotas = false;
+        }
+    }
+
+    private async Task SyncClaudeQuotaInternalAsync(bool refreshExisting, bool ignoreRateLimit)
+    {
         var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
         bool tokenChanged = !string.Equals(_lastClaudeTokenFingerprint, account.TokenFingerprint, StringComparison.Ordinal);
         _lastClaudeTokenFingerprint = account.TokenFingerprint;
@@ -455,71 +670,69 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         if (!account.IsConnected)
         {
             _claudeRateLimitedUntilUtc = null;
-            ClaudeCard.ApplyClaudeSyncResult(
-                new ClaudeQuotaSyncResult(
-                    IsConnected: false,
-                    NeedsReconnect: false,
-                    IsRateLimited: false,
-                    RetryAfterUtc: null,
-                    FetchedAtUtc: null,
-                    StatusMessage: "Connect your Claude account above to display live 5h & weekly % limits left.",
-                    AccountSummary: null,
-                    Windows: new()),
-                keepExistingWindowsOnFailure: false);
+            ClaudeCard.ClearLiveQuota("Connect your Claude account above to display live hourly & weekly % limits left.");
+            return;
         }
-        else if (includeLiveClaudeQuota || tokenChanged || !ClaudeCard.HasLiveQuotaResult)
-        {
-            await RefreshClaudeQuotaAsync(force: includeLiveClaudeQuota || tokenChanged);
-        }
-    }
 
-    public async Task RefreshClaudeQuotaAsync(bool force = false)
-    {
-        if (_isSyncingClaudeQuota)
+        if (!refreshExisting && !tokenChanged && ClaudeCard.HasLiveQuotaResult)
             return;
 
-        _isSyncingClaudeQuota = true;
-        try
+        if (!ignoreRateLimit && !tokenChanged &&
+            _claudeRateLimitedUntilUtc.HasValue && DateTimeOffset.UtcNow < _claudeRateLimitedUntilUtc.Value)
         {
-            var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
-            _lastClaudeTokenFingerprint = account.TokenFingerprint;
-
-            if (!account.IsConnected)
-            {
-                _claudeRateLimitedUntilUtc = null;
-                ClaudeCard.ApplyClaudeSyncResult(
-                    new ClaudeQuotaSyncResult(
-                        IsConnected: false,
-                        NeedsReconnect: false,
-                        IsRateLimited: false,
-                        RetryAfterUtc: null,
-                        FetchedAtUtc: null,
-                        StatusMessage: "Connect your Claude account above to display live 5h & weekly % limits left.",
-                        AccountSummary: null,
-                        Windows: new()),
-                    keepExistingWindowsOnFailure: false);
-                return;
-            }
-
-            if (!force &&
-                _claudeRateLimitedUntilUtc.HasValue &&
-                DateTimeOffset.UtcNow < _claudeRateLimitedUntilUtc.Value)
-            {
-                return;
-            }
-
-            var result = await _claudeOAuth.FetchUsageAsync(account);
-            if (result.IsRateLimited)
-                _claudeRateLimitedUntilUtc = result.RetryAfterUtc ?? DateTimeOffset.UtcNow.AddMinutes(2);
-            else
-                _claudeRateLimitedUntilUtc = null;
-
-            ClaudeCard.ApplyClaudeSyncResult(result, keepExistingWindowsOnFailure: result.IsRateLimited);
+            return;
         }
-        finally
+
+        var result = await _claudeOAuth.FetchUsageAsync(account);
+        if (result.IsRateLimited)
+            _claudeRateLimitedUntilUtc = result.RetryAfterUtc ?? DateTimeOffset.UtcNow.AddMinutes(2);
+        else
+            _claudeRateLimitedUntilUtc = null;
+
+        ClaudeCard.ApplyLiveQuota(
+            isConnected: result.IsConnected,
+            needsReconnect: result.NeedsReconnect,
+            keepExistingOnFailure: result.IsRateLimited,
+            statusMessage: result.StatusMessage,
+            accountSummary: result.AccountSummary,
+            windows: result.Windows);
+    }
+
+    private async Task SyncCodexQuotaInternalAsync(bool refreshExisting, bool ignoreRateLimit)
+    {
+        var account = await Task.Run(CodexOAuthService.ReadAccountSnapshot);
+        bool tokenChanged = !string.Equals(_lastCodexTokenFingerprint, account.TokenFingerprint, StringComparison.Ordinal);
+        _lastCodexTokenFingerprint = account.TokenFingerprint;
+
+        if (!account.IsConnected)
         {
-            _isSyncingClaudeQuota = false;
+            _codexRateLimitedUntilUtc = null;
+            ChatGptCard.ClearLiveQuota("Connect your ChatGPT account or run Codex to display live 5h & weekly % limits left.");
+            return;
         }
+
+        if (!refreshExisting && !tokenChanged && ChatGptCard.HasLiveQuotaResult)
+            return;
+
+        if (!ignoreRateLimit && !tokenChanged &&
+            _codexRateLimitedUntilUtc.HasValue && DateTimeOffset.UtcNow < _codexRateLimitedUntilUtc.Value)
+        {
+            return;
+        }
+
+        var result = await _codexOAuth.FetchUsageAsync(account);
+        if (result.IsRateLimited)
+            _codexRateLimitedUntilUtc = result.RetryAfterUtc ?? DateTimeOffset.UtcNow.AddMinutes(2);
+        else
+            _codexRateLimitedUntilUtc = null;
+
+        ChatGptCard.ApplyLiveQuota(
+            isConnected: result.IsConnected,
+            needsReconnect: result.NeedsReconnect,
+            keepExistingOnFailure: result.IsRateLimited,
+            statusMessage: result.StatusMessage,
+            accountSummary: result.AccountSummary,
+            windows: result.Windows);
     }
 
     public async Task ConnectOrCancelClaudeAsync(
@@ -534,47 +747,45 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
         var cts = new CancellationTokenSource();
         _claudeConnectCts = cts;
-        var progress = new Progress<string>(msg => ClaudeCard.SetClaudeConnectingState(true, msg));
+        var progress = new Progress<string>(msg => ClaudeCard.SetConnectingState(true, msg));
 
         try
         {
-            ClaudeCard.SetClaudeConnectingState(true, "Checking Claude Code CLI...");
+            ClaudeCard.SetConnectingState(true, "Checking Claude Code CLI...");
             var cliPath = await Task.Run(ClaudeOAuthService.FindClaudeCliPath, cts.Token);
 
             if (cliPath is null)
             {
-                bool shouldInstall = await confirmInstallCliAsync();
-                if (!shouldInstall)
+                if (!await confirmInstallCliAsync())
                 {
-                    ClaudeCard.SetClaudeConnectingState(false, null);
+                    ClaudeCard.SetConnectingState(false, null);
                     return;
                 }
 
-                bool installed = await _claudeOAuth.InstallCliAsync(progress, cts.Token);
-                if (!installed)
+                if (!await _claudeOAuth.InstallCliAsync(progress, cts.Token))
                 {
-                    ClaudeCard.SetClaudeConnectingState(false, null);
-                    ClaudeCard.SetTransientQuotaMessage("Could not install Claude Code CLI. Install it from claude.ai and try again.");
+                    ClaudeCard.SetConnectingState(false, null);
+                    ClaudeCard.SetTransientQuotaMessage("Could not install Claude Code CLI.");
                     return;
                 }
 
                 cliPath = await Task.Run(ClaudeOAuthService.FindClaudeCliPath, cts.Token);
                 if (cliPath is null)
                 {
-                    ClaudeCard.SetClaudeConnectingState(false, null);
-                    ClaudeCard.SetTransientQuotaMessage("Claude Code CLI installed, but executable was not found on PATH.");
+                    ClaudeCard.SetConnectingState(false, null);
+                    ClaudeCard.SetTransientQuotaMessage("Claude Code CLI installed, executable not found.");
                     return;
                 }
             }
 
             var (success, message) = await _claudeOAuth.ConnectAsync(cliPath, progress, promptCodeAsync, cts.Token);
-            ClaudeCard.SetClaudeConnectingState(false, null);
+            ClaudeCard.SetConnectingState(false, null);
 
             if (success)
             {
                 _claudeRateLimitedUntilUtc = null;
                 _lastClaudeTokenFingerprint = null;
-                await RefreshAsync(includeLiveClaudeQuota: true);
+                await RefreshAsync(includeLiveOAuthQuota: true);
             }
             else
             {
@@ -583,7 +794,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
         catch (OperationCanceledException)
         {
-            ClaudeCard.SetClaudeConnectingState(false, null);
+            ClaudeCard.SetConnectingState(false, null);
             ClaudeCard.SetTransientQuotaMessage("Claude sign-in cancelled.");
         }
         finally
@@ -606,19 +817,96 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         await _claudeOAuth.DisconnectAsync();
         _claudeRateLimitedUntilUtc = null;
         _lastClaudeTokenFingerprint = null;
-        await RefreshAsync(includeLiveClaudeQuota: false);
+        await RefreshAsync(includeLiveOAuthQuota: false);
+    }
+
+    public async Task ConnectOrCancelCodexAsync(Func<Task<bool>> confirmInstallCliAsync)
+    {
+        if (_codexConnectCts is not null)
+        {
+            _codexConnectCts.Cancel();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _codexConnectCts = cts;
+        try
+        {
+            ChatGptCard.SetConnectingState(true, "Checking Codex CLI...");
+            var cliPath = await Task.Run(CodexOAuthService.FindCodexCliPath, cts.Token);
+
+            if (cliPath is null)
+            {
+                if (!await confirmInstallCliAsync())
+                {
+                    ChatGptCard.SetConnectingState(false, null);
+                    return;
+                }
+
+                ChatGptCard.SetConnectingState(true, "Installing Codex CLI...");
+                if (!await _codexOAuth.InstallCliAsync(cts.Token))
+                {
+                    ChatGptCard.SetConnectingState(false, null);
+                    ChatGptCard.SetTransientQuotaMessage("Could not install Codex CLI.");
+                    return;
+                }
+
+                cliPath = await Task.Run(CodexOAuthService.FindCodexCliPath, cts.Token);
+                if (cliPath is null)
+                {
+                    ChatGptCard.SetConnectingState(false, null);
+                    ChatGptCard.SetTransientQuotaMessage("Codex CLI installed, executable not found.");
+                    return;
+                }
+            }
+
+            ChatGptCard.SetConnectingState(true, "Opening browser for ChatGPT sign-in...");
+            var (success, message) = await _codexOAuth.ConnectAsync(cliPath, cts.Token);
+            ChatGptCard.SetConnectingState(false, null);
+
+            if (success)
+            {
+                _codexRateLimitedUntilUtc = null;
+                _lastCodexTokenFingerprint = null;
+                await RefreshAsync(includeLiveOAuthQuota: true);
+            }
+            else
+            {
+                ChatGptCard.SetTransientQuotaMessage(message);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ChatGptCard.SetConnectingState(false, null);
+            ChatGptCard.SetTransientQuotaMessage("ChatGPT sign-in cancelled.");
+        }
+        finally
+        {
+            if (ReferenceEquals(_codexConnectCts, cts))
+                _codexConnectCts = null;
+            cts.Dispose();
+        }
+    }
+
+    public async Task DisconnectCodexAsync(Func<string?, Task<bool>> confirmDisconnectAsync)
+    {
+        var account = await Task.Run(CodexOAuthService.ReadAccountSnapshot);
+        if (!account.IsConnected)
+            return;
+
+        if (!await confirmDisconnectAsync("your ChatGPT / Codex account"))
+            return;
+
+        await _codexOAuth.DisconnectAsync();
+        _codexRateLimitedUntilUtc = null;
+        _lastCodexTokenFingerprint = null;
+        await RefreshAsync(includeLiveOAuthQuota: false);
     }
 
     public void CancelPendingOperations()
     {
-        try
-        {
-            _claudeConnectCts?.Cancel();
-        }
-        catch
-        {
-            // Ignore cancellation errors on shutdown
-        }
+        try { _claudeConnectCts?.Cancel(); } catch { }
+        try { _codexConnectCts?.Cancel(); } catch { }
     }
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

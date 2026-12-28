@@ -159,11 +159,11 @@ public static class UsageHelpers
         return false;
     }
 
-    public static bool ExistsOnPath(params string[] exeNames)
+    public static string? FindOnPath(params string[] exeNames)
     {
         var pathVar = Environment.GetEnvironmentVariable("PATH");
         if (string.IsNullOrWhiteSpace(pathVar))
-            return false;
+            return null;
 
         foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -173,7 +173,7 @@ public static class UsageHelpers
                 {
                     var candidate = Path.Combine(dir.Trim(), exe);
                     if (File.Exists(candidate))
-                        return true;
+                        return candidate;
                 }
                 catch
                 {
@@ -181,8 +181,11 @@ public static class UsageHelpers
                 }
             }
         }
-        return false;
+        return null;
     }
+
+    public static bool ExistsOnPath(params string[] exeNames) =>
+        FindOnPath(exeNames) is not null;
 
     public static string FormatTokens(long tokens)
     {
@@ -226,6 +229,119 @@ public static class UsageHelpers
         if (diff.TotalHours >= 1)
             return $"Resets in {(int)diff.TotalHours}h {diff.Minutes}m";
         return $"Resets in {Math.Max(1, (int)Math.Ceiling(diff.TotalMinutes))}m";
+    }
+
+    public static List<HourlyTokenBucket> Create24HourBuckets(DateTimeOffset now)
+    {
+        var localNow = now.ToLocalTime();
+        var currentHour = new DateTimeOffset(
+            localNow.Year, localNow.Month, localNow.Day, localNow.Hour, 0, 0, localNow.Offset);
+        var buckets = new List<HourlyTokenBucket>(24);
+        for (int i = 23; i >= 0; i--)
+        {
+            buckets.Add(new HourlyTokenBucket { HourStartLocal = currentHour.AddHours(-i), Tokens = 0 });
+        }
+        return buckets;
+    }
+
+    public static void AddTo24HourBuckets(
+        long[] hourlyTotals,
+        DateTimeOffset? timestampUtc,
+        long tokens,
+        DateTimeOffset currentHourLocal)
+    {
+        if (!timestampUtc.HasValue || tokens <= 0)
+            return;
+
+        var localTs = timestampUtc.Value.ToLocalTime();
+        var tsHour = new DateTimeOffset(localTs.Year, localTs.Month, localTs.Day, localTs.Hour, 0, 0, localTs.Offset);
+        int hoursAgo = (int)Math.Round((currentHourLocal - tsHour).TotalHours);
+        if (hoursAgo >= 0 && hoursAgo < 24)
+            hourlyTotals[23 - hoursAgo] += tokens;
+    }
+
+    public static void PopulateHourlyBuckets(ToolUsageReport report, long[] hourlyTotals, DateTimeOffset currentHourLocal)
+    {
+        report.HourlyBuckets24h.Clear();
+        for (int i = 0; i < 24; i++)
+        {
+            report.HourlyBuckets24h.Add(new HourlyTokenBucket
+            {
+                HourStartLocal = currentHourLocal.AddHours(-(23 - i)),
+                Tokens = hourlyTotals[i]
+            });
+        }
+    }
+
+    public static DateTimeOffset GetCurrentHourLocal(DateTimeOffset now)
+    {
+        var localNow = now.ToLocalTime();
+        return new DateTimeOffset(localNow.Year, localNow.Month, localNow.Day, localNow.Hour, 0, 0, localNow.Offset);
+    }
+
+    public static (string Display, string Subtext) EstimateHoursLeft(
+        IEnumerable<QuotaWindowInfo> windows,
+        long lastHourTokens)
+    {
+        var list = windows.ToList();
+        if (list.Count == 0)
+        {
+            return lastHourTokens > 0
+                ? ("—", $"{FormatTokens(lastHourTokens)}/hr tokens")
+                : ("—", "No live quota connected");
+        }
+
+        var utcNow = DateTimeOffset.UtcNow;
+        double? bestHours = null;
+        string? bestDesc = null;
+        bool anyWindowEvaluated = false;
+
+        foreach (var w in list)
+        {
+            if (w.WindowDurationHours <= 0 || !w.ResetsAtUtc.HasValue)
+                continue;
+
+            anyWindowEvaluated = true;
+            double remainingUntilReset = Math.Max(0, (w.ResetsAtUtc.Value - utcNow).TotalHours);
+            double elapsed = Math.Clamp(w.WindowDurationHours - remainingUntilReset, 0.05, w.WindowDurationHours);
+            double usedPct = Math.Clamp(100.0 - w.PercentLeft, 0, 100);
+            if (usedPct <= 0.05)
+                continue;
+
+            double ratePerHour = usedPct / elapsed;
+            double hoursLeft = w.PercentLeft / ratePerHour;
+            if (!bestHours.HasValue || hoursLeft < bestHours.Value)
+            {
+                bestHours = hoursLeft;
+                string tag = w.IsSessionWindow ? "5h" : (w.IsWeeklyWindow ? "7d" : "quota");
+                bestDesc = ratePerHour >= 1.0
+                    ? $"At {ratePerHour:0.#}%/hr ({tag})"
+                    : $"At {ratePerHour:0.##}%/hr ({tag})";
+            }
+        }
+
+        if (bestHours.HasValue && bestDesc is not null)
+        {
+            string formatted = bestHours.Value >= 999.5
+                ? "999+ hrs"
+                : bestHours.Value < 1.0
+                    ? $"{Math.Max(1, (int)Math.Round(bestHours.Value * 60))} min"
+                    : bestHours.Value >= 100.0
+                        ? $"~{bestHours.Value:0} hrs"
+                        : $"~{bestHours.Value:0.#} hrs";
+            return (formatted, bestDesc);
+        }
+
+        if (anyWindowEvaluated)
+        {
+            return ("Idle", lastHourTokens > 0
+                ? $"0%/hr · {FormatTokens(lastHourTokens)}/hr tok"
+                : "0%/hr burn (100% left)");
+        }
+
+        return ("—", lastHourTokens > 0
+            ? $"{FormatTokens(lastHourTokens)}/hr tokens"
+            : "Connect quota for ETA");
     }
 
     public static string CompactPath(string? path)
@@ -279,5 +395,142 @@ public static class UsageHelpers
                 ? "Logs found, but no token usage recorded."
                 : "No usage in selected timeframe.";
         }
+    }
+}
+
+public sealed class UsageScanAccumulator
+{
+    private readonly ToolKind _tool;
+    private readonly string _toolName;
+    private readonly TimeRange _range;
+    private readonly DateTimeOffset _nowUtc;
+    private readonly DateTimeOffset _fiveHoursAgoUtc;
+    private readonly DateTimeOffset _oneHourAgoUtc;
+    private readonly DateTimeOffset _sevenDaysAgoLocal;
+    private readonly DateTimeOffset _twentyFourHoursAgoUtc;
+    private readonly DateTimeOffset _currentHourLocal;
+    private readonly long[] _hourlyTotals = new long[24];
+    private readonly Dictionary<string, (DateTimeOffset LatestTs, long Tokens)> _recentSessions = new(StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<string, ModelUsageRecord> ModelMap { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ModelUsageRecord> WeeklyModelMap { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> ActiveSessions { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public long SessionTokens5h { get; private set; }
+    public long WeekTokens { get; private set; }
+    public long LastHourTokens { get; private set; }
+
+    public UsageScanAccumulator(ToolKind tool, string toolName, TimeRange range, DateTimeOffset now)
+    {
+        _tool = tool;
+        _toolName = toolName;
+        _range = range;
+        _nowUtc = now.ToUniversalTime();
+        _fiveHoursAgoUtc = _nowUtc.AddHours(-5);
+        _oneHourAgoUtc = _nowUtc.AddHours(-1);
+        _twentyFourHoursAgoUtc = _nowUtc.AddHours(-24);
+        _sevenDaysAgoLocal = now.ToLocalTime().AddDays(-7);
+        _currentHourLocal = UsageHelpers.GetCurrentHourLocal(now);
+    }
+
+    public bool RecordTurn(
+        DateTimeOffset? timestampUtc,
+        string model,
+        string sessionKey,
+        long freshIn,
+        long cached,
+        long output,
+        long reasoning = 0)
+    {
+        long turnTotal = freshIn + cached + output;
+        if (turnTotal <= 0)
+            return false;
+
+        if (timestampUtc.HasValue)
+        {
+            var utc = timestampUtc.Value.ToUniversalTime();
+            var local = utc.ToLocalTime();
+
+            if (utc >= _fiveHoursAgoUtc)
+                SessionTokens5h += turnTotal;
+
+            if (utc >= _oneHourAgoUtc)
+                LastHourTokens += turnTotal;
+
+            if (utc >= _twentyFourHoursAgoUtc)
+            {
+                if (_recentSessions.TryGetValue(sessionKey, out var prev))
+                {
+                    var latest = utc > prev.LatestTs ? utc : prev.LatestTs;
+                    _recentSessions[sessionKey] = (latest, prev.Tokens + turnTotal);
+                }
+                else
+                {
+                    _recentSessions[sessionKey] = (utc, turnTotal);
+                }
+            }
+
+            if (local >= _sevenDaysAgoLocal)
+            {
+                WeekTokens += turnTotal;
+                AddModel(WeeklyModelMap, model, freshIn, cached, output, reasoning);
+            }
+
+            UsageHelpers.AddTo24HourBuckets(_hourlyTotals, utc, turnTotal, _currentHourLocal);
+        }
+
+        if (!UsageHelpers.IsInRange(timestampUtc, _range, _nowUtc))
+            return false;
+
+        ActiveSessions.Add(sessionKey);
+        AddModel(ModelMap, model, freshIn, cached, output, reasoning);
+        return true;
+    }
+
+    public void ApplyTo(ToolUsageReport report)
+    {
+        report.SessionTokens = SessionTokens5h;
+        report.WeekTokens = WeekTokens;
+        report.LastHourTokens = LastHourTokens;
+        report.LatestConversationTokens = _recentSessions.Count > 0
+            ? _recentSessions.Values.OrderByDescending(v => v.LatestTs).First().Tokens
+            : 0;
+        report.SessionCount = ActiveSessions.Count;
+
+        report.WeeklyModels.Clear();
+        report.WeeklyModels.AddRange(
+            WeeklyModelMap.Values
+                .Where(m => m.TotalTokens > 0 || m.Turns > 0)
+                .OrderByDescending(m => m.TotalTokens)
+                .ThenByDescending(m => m.Turns));
+
+        UsageHelpers.PopulateHourlyBuckets(report, _hourlyTotals, _currentHourLocal);
+        UsageHelpers.FinalizeReport(report, ModelMap, _range);
+    }
+
+    private void AddModel(
+        Dictionary<string, ModelUsageRecord> map,
+        string model,
+        long freshIn,
+        long cached,
+        long output,
+        long reasoning)
+    {
+        if (!map.TryGetValue(model, out var rec))
+        {
+            rec = new ModelUsageRecord
+            {
+                Tool = _tool,
+                ToolName = _toolName,
+                Model = model
+            };
+            map[model] = rec;
+        }
+
+        rec.Turns++;
+        rec.FreshInputTokens += freshIn;
+        rec.CachedTokens += cached;
+        rec.OutputTokens += output;
+        rec.ReasoningTokens += reasoning;
     }
 }
