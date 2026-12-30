@@ -1,12 +1,15 @@
 <UserControl x:Class="AIUsageMonitor.Controls.ToolUsageCard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:AIUsageMonitor.Controls">
-    <!-- Outer Brand Gradient Border (matching mockup) -->
+             xmlns:local="clr-namespace:AIUsageMonitor.Controls"
+             AutomationProperties.Name="{Binding CardAutomationName}"
+             UseLayoutRounding="True"
+             SnapsToDevicePixels="True">
+    <!-- Outer Brand Gradient Border -->
     <Border Background="{Binding CardBorderBrush}"
             CornerRadius="16"
             Padding="1.8">
-        <Border Background="#050609"
+        <Border Background="{StaticResource CardBgBrush}"
                 CornerRadius="14.5"
                 Padding="18,16">
             <Grid>
@@ -36,15 +39,16 @@
                                         Margin="0,0,10,0"/>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="{Binding DisplayName}"
+                                       FontFamily="{StaticResource DisplayFontFamily}"
                                        FontSize="20"
                                        FontWeight="SemiBold"
-                                       Foreground="#FFFFFF"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
                                        VerticalAlignment="Center"/>
                             <TextBlock Text="{Binding Subtitle}"
-                                       FontSize="10.5"
-                                       Foreground="#64748B"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextCaptionBrush}"
                                        VerticalAlignment="Bottom"
-                                       Margin="7,0,0,3"/>
+                                       Margin="7,0,0,2.5"/>
                         </StackPanel>
                     </StackPanel>
 
@@ -63,39 +67,38 @@
                                     Visibility="{Binding AuthControlsVisibility}"
                                     Margin="6,0,0,0">
                             <Button Content="{Binding AuthButtonText}"
+                                    AutomationProperties.Name="{Binding AuthButtonAutomationName}"
                                     Click="AuthAction_Click"
-                                    FontSize="10.5"
-                                    FontWeight="SemiBold"
-                                    Padding="8,3"
+                                    Style="{StaticResource FluentCompactButton}"
                                     Background="{Binding AuthButtonBgBrush}"
                                     Foreground="#FFFFFF"
                                     BorderBrush="{Binding AuthButtonBorderBrush}"
-                                    BorderThickness="1"
-                                    Cursor="Hand"/>
+                                    BorderThickness="1"/>
                             <Button Content="×"
+                                    AutomationProperties.Name="{Binding DisconnectAutomationName}"
                                     ToolTip="Sign out / disconnect account"
                                     Click="Disconnect_Click"
                                     Visibility="{Binding DisconnectVisibility}"
-                                    FontSize="11.5"
+                                    Style="{StaticResource FluentCompactButton}"
+                                    FontSize="12"
                                     FontWeight="Bold"
-                                    Padding="6,1"
+                                    Padding="7,2"
                                     Margin="4,0,0,0"
-                                    Background="#11151E"
-                                    Foreground="#94A3B8"
-                                    BorderBrush="#252D3D"
-                                    BorderThickness="1"
-                                    Cursor="Hand"/>
+                                    Background="{StaticResource TileBgBrush}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    BorderBrush="{StaticResource SubtleBorderBrush}"
+                                    BorderThickness="1"/>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
 
-                <!-- Row 1: Connected Account & Plan (reserves fixed 16px row height so all 3 cards align) -->
+                <!-- Row 1: Connected Account & Plan (fixed 17px row keeps all cards aligned) -->
                 <TextBlock Grid.Row="1"
                            Text="{Binding SubStatusText}"
                            Visibility="{Binding SubStatusVisibility}"
-                           MinHeight="16"
-                           FontSize="11"
-                           Foreground="#7C8BA3"
+                           MinHeight="17"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextCaptionBrush}"
                            TextTrimming="CharacterEllipsis"
                            Margin="0,6,0,0"/>
 
@@ -111,8 +114,8 @@
 
                     <!-- Est. Hours Left at Current Rate -->
                     <Border Grid.Column="0"
-                            Background="#0C0F16"
-                            BorderBrush="#1A202E"
+                            Background="{StaticResource TileBgBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="10"
                             Padding="10,9"
@@ -121,28 +124,30 @@
                             <TextBlock Text="EST. HOURS LEFT"
                                        FontSize="9.5"
                                        FontWeight="SemiBold"
-                                       Foreground="#7C8BA3"/>
+                                       Foreground="{StaticResource TextCaptionBrush}"/>
                             <Viewbox StretchDirection="DownOnly"
                                      Stretch="Uniform"
                                      HorizontalAlignment="Left"
                                      Height="25"
                                      Margin="0,3,0,1">
                                 <TextBlock Text="{Binding EstimatedHoursLeftDisplay}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           FontFamily="{StaticResource DisplayFontFamily}"
                                            FontSize="19"
                                            FontWeight="Bold"
-                                           Foreground="#FFFFFF"/>
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
                             </Viewbox>
                             <TextBlock Text="{Binding EstimatedHoursLeftSubtext}"
-                                       FontSize="9.5"
-                                       Foreground="#64748B"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextCaptionBrush}"
                                        TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
 
                     <!-- Tokens Spent This Session -->
                     <Border Grid.Column="2"
-                            Background="#0C0F16"
-                            BorderBrush="#1A202E"
+                            Background="{StaticResource TileBgBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="10"
                             Padding="10,9"
@@ -151,28 +156,30 @@
                             <TextBlock Text="THIS SESSION"
                                        FontSize="9.5"
                                        FontWeight="SemiBold"
-                                       Foreground="#7C8BA3"/>
+                                       Foreground="{StaticResource TextCaptionBrush}"/>
                             <Viewbox StretchDirection="DownOnly"
                                      Stretch="Uniform"
                                      HorizontalAlignment="Left"
                                      Height="25"
                                      Margin="0,3,0,1">
                                 <TextBlock Text="{Binding SessionTokensDisplay}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           FontFamily="{StaticResource DisplayFontFamily}"
                                            FontSize="19"
                                            FontWeight="Bold"
-                                           Foreground="#FFFFFF"/>
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
                             </Viewbox>
                             <TextBlock Text="{Binding SessionTokensSubtext}"
-                                       FontSize="9.5"
-                                       Foreground="#64748B"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextCaptionBrush}"
                                        TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
 
                     <!-- Tokens Spent This Week -->
                     <Border Grid.Column="4"
-                            Background="#0C0F16"
-                            BorderBrush="#1A202E"
+                            Background="{StaticResource TileBgBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="10"
                             Padding="10,9"
@@ -181,39 +188,46 @@
                             <TextBlock Text="THIS WEEK"
                                        FontSize="9.5"
                                        FontWeight="SemiBold"
-                                       Foreground="#7C8BA3"/>
+                                       Foreground="{StaticResource TextCaptionBrush}"/>
                             <Viewbox StretchDirection="DownOnly"
                                      Stretch="Uniform"
                                      HorizontalAlignment="Left"
                                      Height="25"
                                      Margin="0,3,0,1">
                                 <TextBlock Text="{Binding WeekTokensDisplay}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           FontFamily="{StaticResource DisplayFontFamily}"
                                            FontSize="19"
                                            FontWeight="Bold"
-                                           Foreground="#FFFFFF"/>
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
                             </Viewbox>
                             <TextBlock Text="{Binding WeekTokensSubtext}"
-                                       FontSize="9.5"
-                                       Foreground="#64748B"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextCaptionBrush}"
                                        TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
                 </Grid>
 
-                <!-- Row 3: Hourly & Weekly Usage Left Gauges -->
+                <!-- Row 3: Hourly & Weekly Usage Left Gauges + Semantic Status/Alert States -->
                 <Border Grid.Row="3"
-                        Background="#0A0C12"
-                        BorderBrush="#181E2B"
+                        Background="{StaticResource TileBgBrush}"
+                        BorderBrush="{StaticResource SubtleBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="10"
                         Padding="12,10"
                         Margin="0,0,0,10">
                     <StackPanel>
                         <TextBlock Text="HOURLY &amp; WEEKLY USAGE LEFT"
-                                   FontSize="9.5"
+                                   FontSize="10"
                                    FontWeight="SemiBold"
-                                   Foreground="#64748B"
+                                   Foreground="{StaticResource TextCaptionBrush}"
                                    Margin="0,0,0,7"/>
+
+                        <ProgressBar IsIndeterminate="True"
+                                     Visibility="{Binding CardLoadingVisibility}"
+                                     Style="{StaticResource FluentSlimProgressBar}"
+                                     Margin="0,0,0,6"/>
 
                         <ItemsControl ItemsSource="{Binding QuotaWindows}" Visibility="{Binding QuotaBarsVisibility}">
                             <ItemsControl.ItemTemplate>
@@ -225,17 +239,23 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#CBD5E1"/>
+                                                <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
                                                 <TextBlock Text="{Binding ResetText}"
                                                            Visibility="{Binding ResetVisibility}"
+                                                           Typography.NumeralAlignment="Tabular"
                                                            FontSize="10.5"
-                                                           Foreground="#64748B"
+                                                           Foreground="{StaticResource TextCaptionBrush}"
                                                            Margin="6,0,0,0"
                                                            VerticalAlignment="Center"/>
                                             </StackPanel>
-                                            <TextBlock Grid.Column="1" Text="{Binding PercentLeftText}" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding PercentLeftText}"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"/>
                                         </Grid>
-                                        <Border Height="6" CornerRadius="3" ClipToBounds="True" Background="#171C28">
+                                        <Border Height="6" CornerRadius="3" ClipToBounds="True" Background="#1C2333">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="{Binding FillWidth}"/>
@@ -249,25 +269,41 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <!-- Semantic Warning / Error Alert Banner -->
+                        <Border Visibility="{Binding QuotaAlertVisibility}"
+                                Background="{Binding QuotaAlertBgBrush}"
+                                BorderBrush="{Binding QuotaAlertBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="9,6"
+                                Margin="0,2,0,0">
+                            <TextBlock Text="{Binding QuotaStatusMessage}"
+                                       FontSize="11"
+                                       Foreground="{Binding QuotaAlertFgBrush}"
+                                       TextWrapping="Wrap"/>
+                        </Border>
+
+                        <!-- Normal Sync Footer Caption (when bars are visible) -->
                         <TextBlock Text="{Binding QuotaStatusMessage}"
                                    Visibility="{Binding QuotaFooterVisibility}"
-                                   FontSize="10"
-                                   Foreground="#5E6A80"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource TextCaptionBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,1,0,0"/>
 
+                        <!-- Empty / Disconnected / Info Message (when no bars are visible) -->
                         <TextBlock Text="{Binding QuotaStatusMessage}"
                                    Visibility="{Binding QuotaStatusMessageVisibility}"
-                                   FontSize="11"
-                                   Foreground="#7C8BA3"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
                                    TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
 
                 <!-- Row 4: Separate Hourly Token Activity Graph (24h) -->
                 <Border Grid.Row="4"
-                        Background="#0A0C12"
-                        BorderBrush="#181E2B"
+                        Background="{StaticResource TileBgBrush}"
+                        BorderBrush="{StaticResource SubtleBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="10"
                         Padding="12,10"
@@ -279,13 +315,14 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="HOURLY TOKENS (24H)"
-                                       FontSize="9.5"
+                                       FontSize="10"
                                        FontWeight="SemiBold"
-                                       Foreground="#64748B"/>
+                                       Foreground="{StaticResource TextCaptionBrush}"/>
                             <TextBlock Grid.Column="1"
                                        Text="{Binding HourlyChartSummary}"
-                                       FontSize="10"
-                                       Foreground="#7C8BA3"/>
+                                       Typography.NumeralAlignment="Tabular"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextCaptionBrush}"/>
                         </Grid>
                         <local:HourlyBarChart Buckets="{Binding HourlyBuckets}"
                                               BarBrush="{Binding BarAccentBrush}"
@@ -293,29 +330,29 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Row 5: Optional Note (fills middle space so all 3 pie charts align at bottom) -->
+                <!-- Row 5: Optional Note / Empty State Callout (fills middle space so pie charts align) -->
                 <TextBlock Grid.Row="5"
                            Text="{Binding Note}"
                            Visibility="{Binding NoteVisibility}"
-                           FontSize="10.5"
-                           Foreground="#64748B"
+                           FontSize="11"
+                           Foreground="{StaticResource TextCaptionBrush}"
                            TextWrapping="Wrap"
                            VerticalAlignment="Top"
                            Margin="2,0,2,6"/>
 
-                <!-- Row 6: Separate Pie Chart (Weekly Model / Token Share, aligned at bottom like mockup) -->
+                <!-- Row 6: Separate Pie Chart (Weekly Model / Token Share) -->
                 <Border Grid.Row="6"
-                        Background="#0A0C12"
-                        BorderBrush="#181E2B"
+                        Background="{StaticResource TileBgBrush}"
+                        BorderBrush="{StaticResource SubtleBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="10"
                         Padding="12,10"
                         Margin="0,0,0,8">
                     <StackPanel>
                         <TextBlock Text="{Binding PieChartTitle}"
-                                   FontSize="9.5"
+                                   FontSize="10"
                                    FontWeight="SemiBold"
-                                   Foreground="#64748B"
+                                   Foreground="{StaticResource TextCaptionBrush}"
                                    Margin="0,0,0,8"/>
                         <local:PieChartControl Slices="{Binding PieSlices}"/>
                     </StackPanel>
@@ -330,22 +367,23 @@
                     <TextBlock Grid.Column="0"
                                Text="{Binding SourceSummary}"
                                ToolTip="{Binding SourcePath}"
-                               FontSize="10"
-                               Foreground="#525B6E"
+                               FontSize="10.5"
+                               Foreground="{StaticResource TextCaptionBrush}"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"/>
                     <Button Grid.Column="1"
                             Content="Open"
+                            AutomationProperties.Name="{Binding OpenSourceAutomationName}"
                             Click="OpenFolder_Click"
                             Visibility="{Binding OpenSourceVisibility}"
-                            FontSize="10"
-                            Padding="7,2"
+                            Style="{StaticResource FluentCompactButton}"
+                            FontSize="10.5"
+                            Padding="8,3"
                             Margin="8,0,0,0"
-                            Background="#11151E"
-                            Foreground="#7C8BA3"
-                            BorderBrush="#222938"
-                            BorderThickness="1"
-                            Cursor="Hand"/>
+                            Background="{StaticResource TileBgBrush}"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
+                            BorderThickness="1"/>
                 </Grid>
             </Grid>
         </Border>

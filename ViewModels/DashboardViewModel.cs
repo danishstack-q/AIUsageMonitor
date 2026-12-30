@@ -11,6 +11,14 @@ using AIUsageMonitor.Services;
 
 namespace AIUsageMonitor.ViewModels;
 
+public enum QuotaBannerKind
+{
+    None,
+    Info,
+    Warning,
+    Error
+}
+
 public sealed class QuotaWindowViewModel
 {
     public string Label { get; init; } = "";
@@ -30,6 +38,15 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     private static readonly Brush SecondaryActionBorder = FreezeBrush(Color.FromRgb(45, 55, 72));
     private static readonly Brush WarnAmberBrush = FreezeBrush(Color.FromRgb(245, 158, 11));
     private static readonly Brush LowRedBrush = FreezeBrush(Color.FromRgb(239, 68, 68));
+    private static readonly Brush AlertWarnBg = FreezeBrush(Color.FromRgb(35, 25, 11));
+    private static readonly Brush AlertWarnBorder = FreezeBrush(Color.FromRgb(146, 64, 14));
+    private static readonly Brush AlertWarnFg = FreezeBrush(Color.FromRgb(253, 230, 138));
+    private static readonly Brush AlertErrBg = FreezeBrush(Color.FromRgb(37, 16, 21));
+    private static readonly Brush AlertErrBorder = FreezeBrush(Color.FromRgb(153, 27, 27));
+    private static readonly Brush AlertErrFg = FreezeBrush(Color.FromRgb(254, 202, 202));
+    private static readonly Brush AlertInfoBg = FreezeBrush(Color.FromRgb(17, 21, 32));
+    private static readonly Brush AlertInfoBorder = FreezeBrush(Color.FromRgb(36, 44, 61));
+    private static readonly Brush AlertInfoFg = FreezeBrush(Color.FromRgb(203, 213, 225));
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -42,10 +59,17 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public Brush AccentSoftBrush { get; }
 
     public string StatusText { get; private set; } = "Scanning...";
-    public Brush StatusBgBrush { get; private set; } = Brushes.Transparent;
-    public Brush StatusFgBrush { get; private set; } = Brushes.White;
-    public string? SubStatusText { get; private set; }
+    public Brush StatusBgBrush { get; private set; } = FreezeBrush(Color.FromArgb(40, 148, 163, 184));
+    public Brush StatusFgBrush { get; private set; } = FreezeBrush(Color.FromRgb(203, 213, 225));
+    public string? SubStatusText { get; private set; } = "Scanning local usage...";
     public Visibility SubStatusVisibility => string.IsNullOrWhiteSpace(SubStatusText) ? Visibility.Hidden : Visibility.Visible;
+    public bool IsCardLoading { get; private set; } = true;
+    public Visibility CardLoadingVisibility => IsCardLoading ? Visibility.Visible : Visibility.Collapsed;
+
+    public string CardAutomationName => $"{DisplayName} ({Subtitle}) usage card. Status: {StatusText}.";
+    public string AuthButtonAutomationName => $"{AuthButtonText} {DisplayName} account";
+    public string DisconnectAutomationName => $"Sign out of {DisplayName} account";
+    public string OpenSourceAutomationName => $"Open {DisplayName} data folder";
 
     // 3 Hero KPIs requested by user
     public string EstimatedHoursLeftDisplay { get; private set; } = "—";
@@ -60,14 +84,41 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public string WeekTokensSubtext { get; private set; } = "This week (7d)";
     public string WeekTokensTooltip { get; private set; } = "Tokens spent in the last 7 days";
 
-    // Usage Left Bars (Hourly / 5h & Weekly)
+    // Usage Left Bars (Hourly / 5h & Weekly) & Semantic Status States
     public ObservableCollection<QuotaWindowViewModel> QuotaWindows { get; } = new();
     public Visibility QuotaBarsVisibility => QuotaWindows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public string? QuotaStatusMessage { get; private set; }
-    public Visibility QuotaStatusMessageVisibility => QuotaWindows.Count == 0 && !string.IsNullOrWhiteSpace(QuotaStatusMessage)
+    public string? QuotaStatusMessage { get; private set; } = "Checking quota status...";
+    public QuotaBannerKind QuotaBannerKind { get; private set; } = QuotaBannerKind.Info;
+    public Visibility QuotaAlertVisibility => !string.IsNullOrWhiteSpace(QuotaStatusMessage) &&
+                                              (QuotaBannerKind == QuotaBannerKind.Warning || QuotaBannerKind == QuotaBannerKind.Error)
         ? Visibility.Visible
         : Visibility.Collapsed;
-    public Visibility QuotaFooterVisibility => QuotaWindows.Count > 0 && !string.IsNullOrWhiteSpace(QuotaStatusMessage)
+    public Brush QuotaAlertBgBrush => QuotaBannerKind switch
+    {
+        QuotaBannerKind.Warning => AlertWarnBg,
+        QuotaBannerKind.Error => AlertErrBg,
+        _ => AlertInfoBg
+    };
+    public Brush QuotaAlertBorderBrush => QuotaBannerKind switch
+    {
+        QuotaBannerKind.Warning => AlertWarnBorder,
+        QuotaBannerKind.Error => AlertErrBorder,
+        _ => AlertInfoBorder
+    };
+    public Brush QuotaAlertFgBrush => QuotaBannerKind switch
+    {
+        QuotaBannerKind.Warning => AlertWarnFg,
+        QuotaBannerKind.Error => AlertErrFg,
+        _ => AlertInfoFg
+    };
+    public Visibility QuotaStatusMessageVisibility => QuotaAlertVisibility == Visibility.Collapsed &&
+                                                      QuotaWindows.Count == 0 &&
+                                                      !string.IsNullOrWhiteSpace(QuotaStatusMessage)
+        ? Visibility.Visible
+        : Visibility.Collapsed;
+    public Visibility QuotaFooterVisibility => QuotaAlertVisibility == Visibility.Collapsed &&
+                                               QuotaWindows.Count > 0 &&
+                                               !string.IsNullOrWhiteSpace(QuotaStatusMessage)
         ? Visibility.Visible
         : Visibility.Collapsed;
 
@@ -131,14 +182,15 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public void UpdateFrom(ToolUsageReport report)
     {
         _lastReport = report;
+        IsCardLoading = false;
 
         StatusText = report.StatusText;
         (StatusBgBrush, StatusFgBrush) = report.StatusText switch
         {
-            "Active" => (FreezeBrush(Color.FromArgb(45, 16, 185, 129)), FreezeBrush(Color.FromRgb(52, 211, 153))),
-            "Detected" => (FreezeBrush(Color.FromArgb(45, 59, 130, 246)), FreezeBrush(Color.FromRgb(96, 165, 250))),
-            "Installed" => (FreezeBrush(Color.FromArgb(45, 245, 158, 11)), FreezeBrush(Color.FromRgb(251, 191, 36))),
-            _ => (FreezeBrush(Color.FromArgb(40, 148, 163, 184)), FreezeBrush(Color.FromRgb(148, 163, 184)))
+            "Active" => (FreezeBrush(Color.FromArgb(45, 16, 185, 129)), FreezeBrush(Color.FromRgb(110, 231, 183))),
+            "Detected" => (FreezeBrush(Color.FromArgb(45, 59, 130, 246)), FreezeBrush(Color.FromRgb(147, 197, 253))),
+            "Installed" => (FreezeBrush(Color.FromArgb(45, 245, 158, 11)), FreezeBrush(Color.FromRgb(253, 224, 71))),
+            _ => (FreezeBrush(Color.FromArgb(40, 148, 163, 184)), FreezeBrush(Color.FromRgb(203, 213, 225)))
         };
 
         SubStatusText = !string.IsNullOrWhiteSpace(_liveAccountSummary)
@@ -159,7 +211,7 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
 
         WeekTokensDisplay = UsageHelpers.FormatTokens(report.WeekTokens);
         WeekTokensSubtext = report.SessionCount > 0
-            ? $"{report.SessionCount:N0} sessions · {UsageHelpers.FormatRelativeTime(report.LastActivityUtc)}"
+            ? $"{report.SessionCount:N0} chats · {UsageHelpers.FormatRelativeTime(report.LastActivityUtc)}"
             : "This week (7d)";
         WeekTokensTooltip = $"{report.WeekTokens:N0} tokens in the last 7 days";
 
@@ -198,6 +250,7 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
             QuotaStatusMessage = IsConnecting && !string.IsNullOrWhiteSpace(_connectingStatusMessage)
                 ? _connectingStatusMessage
                 : report.QuotaStatusMessage;
+            QuotaBannerKind = activeWindows.Count > 0 ? QuotaBannerKind.None : QuotaBannerKind.Info;
         }
 
         ApplyQuotaWindows(activeWindows);
@@ -205,7 +258,9 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
 
         SourceSummary = report.SourceSummary;
         SourcePath = report.SourcePath;
-        Note = report.Note;
+        Note = !report.HasUsageData && !report.IsInstalled
+            ? $"No {DisplayName} installation or local logs found yet. Install or run {Subtitle} to begin tracking."
+            : report.Note;
 
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
     }
@@ -213,12 +268,14 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public void ApplyLiveQuota(
         bool isConnected,
         bool needsReconnect,
+        bool isRateLimited,
         bool keepExistingOnFailure,
         string statusMessage,
         string? accountSummary,
         List<QuotaWindowInfo> windows)
     {
         HasLiveQuotaResult = true;
+        IsCardLoading = false;
         IsAccountConnected = isConnected;
         NeedsReconnect = needsReconnect;
 
@@ -226,6 +283,12 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
             _liveQuotaWindows = windows;
 
         _liveQuotaStatus = statusMessage;
+        QuotaBannerKind = needsReconnect
+            ? QuotaBannerKind.Error
+            : isRateLimited || (windows.Count == 0 && statusMessage.Contains("failed", StringComparison.OrdinalIgnoreCase))
+                ? QuotaBannerKind.Warning
+                : QuotaBannerKind.Info;
+
         if (!string.IsNullOrWhiteSpace(accountSummary))
             _liveAccountSummary = accountSummary;
         else if (!isConnected)
@@ -246,11 +309,13 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     public void ClearLiveQuota(string disconnectedMessage)
     {
         HasLiveQuotaResult = false;
+        IsCardLoading = false;
         IsAccountConnected = false;
         NeedsReconnect = false;
         _liveQuotaWindows = null;
         _liveQuotaStatus = disconnectedMessage;
         _liveAccountSummary = null;
+        QuotaBannerKind = QuotaBannerKind.Info;
 
         if (!IsConnecting)
             QuotaStatusMessage = disconnectedMessage;
@@ -266,14 +331,18 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
         IsConnecting = isConnecting;
         _connectingStatusMessage = message;
         if (!string.IsNullOrWhiteSpace(message))
+        {
             QuotaStatusMessage = message;
+            QuotaBannerKind = QuotaBannerKind.Info;
+        }
         NotifyDynamicProperties();
     }
 
-    public void SetTransientQuotaMessage(string message)
+    public void SetTransientQuotaMessage(string message, QuotaBannerKind kind = QuotaBannerKind.Warning)
     {
         _liveQuotaStatus = message;
         QuotaStatusMessage = message;
+        QuotaBannerKind = kind;
         NotifyDynamicProperties();
     }
 
@@ -425,18 +494,26 @@ public sealed class ToolCardViewModel : INotifyPropertyChanged
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusText)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubStatusVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCardLoading)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardLoadingVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EstimatedHoursLeftDisplay)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EstimatedHoursLeftSubtext)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EstimatedHoursTooltip)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaWindows)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaBarsVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaBannerKind)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaAlertVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaAlertBgBrush)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaAlertBorderBrush)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaAlertFgBrush)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaStatusMessageVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(QuotaFooterVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAccountConnected)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsConnecting)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NeedsReconnect)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonAutomationName)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonBgBrush)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthButtonBorderBrush)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisconnectVisibility)));
@@ -581,8 +658,13 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         {
             _isScanning = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsBusy));
+            OnPropertyChanged(nameof(BusyProgressVisibility));
         }
     }
+
+    public bool IsBusy => _isScanning || _isSyncingLiveQuotas;
+    public Visibility BusyProgressVisibility => IsBusy ? Visibility.Visible : Visibility.Collapsed;
 
     public string SummarySessionTokens { get; private set; } = "—";
     public string SummaryWeekTokens { get; private set; } = "—";
@@ -649,6 +731,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             return;
 
         _isSyncingLiveQuotas = true;
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(BusyProgressVisibility));
         try
         {
             var claudeTask = SyncClaudeQuotaInternalAsync(refreshExisting, ignoreRateLimit);
@@ -658,12 +742,14 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         finally
         {
             _isSyncingLiveQuotas = false;
+            OnPropertyChanged(nameof(IsBusy));
+            OnPropertyChanged(nameof(BusyProgressVisibility));
         }
     }
 
     private async Task SyncClaudeQuotaInternalAsync(bool refreshExisting, bool ignoreRateLimit)
     {
-        var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
+        var account = await Task.Run(() => ClaudeOAuthService.ReadAccountSnapshot());
         bool tokenChanged = !string.Equals(_lastClaudeTokenFingerprint, account.TokenFingerprint, StringComparison.Ordinal);
         _lastClaudeTokenFingerprint = account.TokenFingerprint;
 
@@ -692,6 +778,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         ClaudeCard.ApplyLiveQuota(
             isConnected: result.IsConnected,
             needsReconnect: result.NeedsReconnect,
+            isRateLimited: result.IsRateLimited,
             keepExistingOnFailure: result.IsRateLimited,
             statusMessage: result.StatusMessage,
             accountSummary: result.AccountSummary,
@@ -729,6 +816,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         ChatGptCard.ApplyLiveQuota(
             isConnected: result.IsConnected,
             needsReconnect: result.NeedsReconnect,
+            isRateLimited: result.IsRateLimited,
             keepExistingOnFailure: result.IsRateLimited,
             statusMessage: result.StatusMessage,
             accountSummary: result.AccountSummary,
@@ -807,7 +895,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     public async Task DisconnectClaudeAsync(Func<string?, Task<bool>> confirmDisconnectAsync)
     {
-        var account = await Task.Run(ClaudeOAuthService.ReadAccountSnapshot);
+        var account = await Task.Run(() => ClaudeOAuthService.ReadAccountSnapshot());
         if (!account.IsConnected)
             return;
 

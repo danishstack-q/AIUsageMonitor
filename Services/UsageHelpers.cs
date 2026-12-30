@@ -336,7 +336,7 @@ public static class UsageHelpers
         {
             return ("Idle", lastHourTokens > 0
                 ? $"0%/hr · {FormatTokens(lastHourTokens)}/hr tok"
-                : "0%/hr burn (100% left)");
+                : "0%/hr · 100% left");
         }
 
         return ("—", lastHourTokens > 0

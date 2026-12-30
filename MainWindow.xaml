@@ -3,95 +3,139 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:AIUsageMonitor.Controls"
         Title="AI Usage Monitor — Claude • Gemini • ChatGPT"
-        Height="820"
-        Width="1240"
-        MinHeight="680"
-        MinWidth="960"
-        Background="#000000"
-        WindowStartupLocation="CenterScreen">
-    <Grid Margin="20,16,20,18">
+        Icon="pack://application:,,,/AIUsageMonitor;component/Assets/app.ico"
+        Height="830"
+        Width="1260"
+        MinHeight="560"
+        MinWidth="460"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        FontFamily="{StaticResource AppFontFamily}"
+        Background="{StaticResource WindowBgBrush}"
+        WindowStartupLocation="CenterScreen"
+        SizeChanged="Window_SizeChanged"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Minimal Top Header -->
-        <Grid Grid.Row="0" Margin="2,0,2,14">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <!-- Global Indeterminate Activity Bar -->
+        <ProgressBar Grid.Row="0"
+                     IsIndeterminate="True"
+                     Visibility="{Binding BusyProgressVisibility}"
+                     Style="{StaticResource FluentSlimProgressBar}"/>
 
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="AI Usage Monitor"
-                           FontSize="20"
-                           FontWeight="Bold"
-                           Foreground="#FFFFFF"
-                           VerticalAlignment="Center"/>
-                <TextBlock Text="Claude • Gemini • ChatGPT"
-                           FontSize="12"
-                           Foreground="#64748B"
-                           VerticalAlignment="Center"
-                           Margin="12,2,0,0"/>
-            </StackPanel>
+        <Grid Grid.Row="1" Margin="20,14,20,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="#0A0C12"
-                        BorderBrush="#1A202E"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10,5"
-                        Margin="0,0,10,0">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Session " FontSize="11.5" Foreground="#64748B"/>
-                        <TextBlock Text="{Binding SummarySessionTokens}" FontSize="11.5" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                        <TextBlock Text="  ·  Week " FontSize="11.5" Foreground="#64748B"/>
-                        <TextBlock Text="{Binding SummaryWeekTokens}" FontSize="11.5" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                        <TextBlock Text="  ·  " FontSize="11.5" Foreground="#334155"/>
-                        <TextBlock Text="{Binding SummaryActive}" FontSize="11.5" FontWeight="SemiBold" Foreground="#10E88A"/>
-                        <TextBlock Text="  ·  " FontSize="11.5" Foreground="#334155"/>
-                        <TextBlock Text="{Binding LastUpdatedText}" FontSize="11.5" Foreground="#64748B"/>
-                    </StackPanel>
-                </Border>
-
-                <CheckBox Content="Auto"
-                          ToolTip="Auto-refresh local logs every 30s and OAuth usage every 5m"
-                          IsChecked="{Binding AutoRefresh}"
-                          Foreground="#94A3B8"
-                          VerticalAlignment="Center"
-                          Margin="0,0,10,0"
-                          FontSize="12"/>
-
-                <Button Content="Refresh"
-                        Click="Refresh_Click"
-                        Padding="12,6"
-                        Background="#11151E"
-                        Foreground="#F8FAFC"
-                        BorderBrush="#252D3D"
-                        BorderThickness="1"
-                        FontSize="12"
-                        FontWeight="SemiBold"
-                        Cursor="Hand"/>
-            </StackPanel>
-        </Grid>
-
-        <!-- 3 Tall Separate Provider Cards -->
-        <ScrollViewer Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <Grid>
+            <!-- Responsive Windows 11 Header -->
+            <Grid x:Name="HeaderGrid" Grid.Row="0" Margin="2,0,2,14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="16"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="16"/>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                <controls:ToolUsageCard Grid.Column="0" DataContext="{Binding ClaudeCard}"/>
-                <controls:ToolUsageCard Grid.Column="2" DataContext="{Binding GeminiCard}"/>
-                <controls:ToolUsageCard Grid.Column="4" DataContext="{Binding ChatGptCard}"/>
+                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="AI Usage Monitor"
+                               FontFamily="{StaticResource DisplayFontFamily}"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"/>
+                    <TextBlock Text="Claude • Gemini • ChatGPT"
+                               FontSize="12"
+                               Foreground="{StaticResource TextCaptionBrush}"
+                               VerticalAlignment="Center"
+                               Margin="12,2,0,0"/>
+                </StackPanel>
+
+                <WrapPanel x:Name="HeaderActionsPanel"
+                           Grid.Row="0"
+                           Grid.Column="1"
+                           Orientation="Horizontal"
+                           VerticalAlignment="Center"
+                           HorizontalAlignment="Right">
+                    <Border Background="{StaticResource CardBgBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="10,5"
+                            Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Session " FontSize="11.5" Foreground="{StaticResource TextCaptionBrush}"/>
+                            <TextBlock Text="{Binding SummarySessionTokens}" Typography.NumeralAlignment="Tabular" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="  ·  Week " FontSize="11.5" Foreground="{StaticResource TextCaptionBrush}"/>
+                            <TextBlock Text="{Binding SummaryWeekTokens}" Typography.NumeralAlignment="Tabular" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock Text="  ·  " FontSize="11.5" Foreground="#334155"/>
+                            <TextBlock Text="{Binding SummaryActive}" FontSize="11.5" FontWeight="SemiBold" Foreground="#34D399"/>
+                            <TextBlock Text="  ·  " FontSize="11.5" Foreground="#334155"/>
+                            <TextBlock Text="{Binding LastUpdatedText}" Typography.NumeralAlignment="Tabular" FontSize="11.5" Foreground="{StaticResource TextCaptionBrush}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <CheckBox x:Name="AutoRefreshSwitch"
+                              Content="Auto"
+                              AutomationProperties.Name="Auto-refresh usage"
+                              ToolTip="Auto-refresh local logs every 30s and OAuth usage every 5m"
+                              IsChecked="{Binding AutoRefresh}"
+                              Style="{StaticResource FluentToggleSwitch}"
+                              VerticalAlignment="Center"
+                              Margin="0,0,10,0"/>
+
+                    <Button x:Name="RefreshButton"
+                            Content="Refresh"
+                            AutomationProperties.Name="Refresh usage"
+                            ToolTip="Refresh local logs and OAuth usage now (F5 / Ctrl+R)"
+                            Click="Refresh_Click"
+                            Style="{StaticResource FluentSecondaryButton}"/>
+                </WrapPanel>
             </Grid>
-        </ScrollViewer>
+
+            <!-- Responsive 3-Card Grid (3 cols >= 960px, 2 cols >= 660px, 1 col < 660px) -->
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <Grid x:Name="CardsGrid">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="Col0" Width="*"/>
+                        <ColumnDefinition x:Name="GapCol1" Width="16"/>
+                        <ColumnDefinition x:Name="Col2" Width="*"/>
+                        <ColumnDefinition x:Name="GapCol3" Width="16"/>
+                        <ColumnDefinition x:Name="Col4" Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="16"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="16"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <controls:ToolUsageCard x:Name="ClaudeCardControl"
+                                            Grid.Row="0"
+                                            Grid.Column="0"
+                                            DataContext="{Binding ClaudeCard}"/>
+                    <controls:ToolUsageCard x:Name="GeminiCardControl"
+                                            Grid.Row="0"
+                                            Grid.Column="2"
+                                            DataContext="{Binding GeminiCard}"/>
+                    <controls:ToolUsageCard x:Name="ChatGptCardControl"
+                                            Grid.Row="0"
+                                            Grid.Column="4"
+                                            DataContext="{Binding ChatGptCard}"/>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Window>

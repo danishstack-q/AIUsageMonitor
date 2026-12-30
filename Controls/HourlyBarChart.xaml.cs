@@ -119,8 +119,10 @@ public partial class HourlyBarChart : UserControl
         double gap = Math.Max(1.5, Math.Min(3.5, slotWidth * 0.25));
         double barWidth = Math.Max(2.0, slotWidth - gap);
 
-        var emptyBrush = new SolidColorBrush(Color.FromRgb(28, 33, 46));
+        var emptyBrush = new SolidColorBrush(Color.FromRgb(32, 39, 54));
         emptyBrush.Freeze();
+
+        bool hasAnyActivity = items.Any(b => b.Tokens > 0);
 
         for (int i = 0; i < count; i++)
         {
@@ -137,13 +139,30 @@ public partial class HourlyBarChart : UserControl
                 RadiusX = Math.Min(2.5, barWidth / 2.0),
                 RadiusY = Math.Min(2.5, barWidth / 2.0),
                 Fill = bucket.Tokens > 0 ? BarBrush : emptyBrush,
-                Opacity = bucket.Tokens > 0 ? (i == count - 1 ? 1.0 : 0.85) : 0.65,
+                Opacity = bucket.Tokens > 0 ? (i == count - 1 ? 1.0 : 0.85) : 0.7,
                 ToolTip = $"{bucket.HourStartLocal:h:mm tt} · {UsageHelpers.FormatTokens(bucket.Tokens)} tokens"
             };
 
             Canvas.SetLeft(rect, i * slotWidth + gap * 0.5);
             Canvas.SetTop(rect, h - 1.0 - barHeight);
             ChartCanvas.Children.Add(rect);
+        }
+
+        if (!hasAnyActivity)
+        {
+            var emptyLabelBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+            emptyLabelBrush.Freeze();
+            var tb = new TextBlock
+            {
+                Text = "No activity in last 24h",
+                FontSize = 11,
+                Foreground = emptyLabelBrush,
+                IsHitTestVisible = false
+            };
+            tb.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(tb, (w - tb.DesiredSize.Width) / 2.0);
+            Canvas.SetTop(tb, Math.Max(4.0, (h - tb.DesiredSize.Height) / 2.0 - 4.0));
+            ChartCanvas.Children.Add(tb);
         }
     }
 }

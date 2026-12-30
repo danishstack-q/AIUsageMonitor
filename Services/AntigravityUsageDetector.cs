@@ -6,8 +6,9 @@ namespace AIUsageMonitor.Services;
 
 public sealed class AntigravityUsageDetector
 {
-    public ToolUsageReport Detect(TimeRange range, DateTimeOffset now)
+    public ToolUsageReport Detect(TimeRange range, DateTimeOffset now, string? overrideAgyRoot = null)
     {
+        bool isolated = !string.IsNullOrWhiteSpace(overrideAgyRoot);
         var report = new ToolUsageReport
         {
             Tool = ToolKind.Antigravity,
@@ -19,17 +20,19 @@ public sealed class AntigravityUsageDetector
         var acc = new UsageScanAccumulator(ToolKind.Antigravity, "Gemini", range, now);
 
         var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var agyRoot = Path.Combine(userHome, ".gemini", "antigravity");
+        var agyRoot = isolated
+            ? Path.GetFullPath(overrideAgyRoot!)
+            : Path.Combine(userHome, ".gemini", "antigravity");
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var desktopExe = Path.Combine(localAppData, "Programs", "antigravity", "Antigravity.exe");
-        var agyCliPath = FindAgyCliPath();
+        var agyCliPath = isolated ? null : FindAgyCliPath();
 
         bool hasRoot = Directory.Exists(agyRoot);
-        bool hasDesktop = File.Exists(desktopExe);
+        bool hasDesktop = !isolated && File.Exists(desktopExe);
         bool hasCli = agyCliPath is not null;
 
         report.IsInstalled = hasRoot || hasDesktop || hasCli;
-        report.IsActiveNow = UsageHelpers.IsAnyProcessRunning("Antigravity", "agy");
+        report.IsActiveNow = !isolated && UsageHelpers.IsAnyProcessRunning("Antigravity", "agy");
         report.SourcePath = hasRoot ? agyRoot : (hasDesktop ? Path.GetDirectoryName(desktopExe) : null);
 
         var brainDir = Path.Combine(agyRoot, "brain");
@@ -180,84 +183,92 @@ public sealed class AntigravityUsageDetector
             if (!proc.WaitForExit(3500) || proc.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
                 return;
 
-            using var doc = JsonDocument.Parse(output);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-                return;
-
-            // T3 Code / agy CLI format: { status: "SUCCESS", command: { data: { groups: [{ name, buckets: [...] }] } } }
-            if (root.TryGetProperty("command", out var cmdEl) &&
-                cmdEl.ValueKind == JsonValueKind.Object &&
-                cmdEl.TryGetProperty("data", out var dataEl) &&
-                dataEl.ValueKind == JsonValueKind.Object &&
-                dataEl.TryGetProperty("groups", out var groupsEl) &&
-                groupsEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var group in groupsEl.EnumerateArray())
-                {
-                    var groupName = UsageHelpers.GetString(group, "name")?.Trim();
-                    if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array)
-                        continue;
-
-                    foreach (var bucket in buckets.EnumerateArray())
-                    {
-                        if (!bucket.TryGetProperty("remaining_fraction", out var frac) || frac.ValueKind != JsonValueKind.Number)
-                            continue;
-
-                        var win = UsageHelpers.GetString(bucket, "window")?.ToLowerInvariant();
-                        var bucketName = UsageHelpers.GetString(bucket, "name") ?? UsageHelpers.GetString(bucket, "id") ?? "Quota";
-                        var label = string.IsNullOrWhiteSpace(groupName) ? bucketName : $"{groupName} · {bucketName}";
-                        var resetTs = UsageHelpers.ParseTimestamp(bucket, "reset_time");
-                        bool is5h = win == "5h";
-                        bool isWeekly = win == "weekly";
-
-                        report.QuotaWindows.Add(new QuotaWindowInfo
-                        {
-                            Label = label,
-                            PercentLeft = Math.Clamp(frac.GetDouble() * 100.0, 0, 100),
-                            ResetText = UsageHelpers.FormatResetCountdown(resetTs),
-                            ResetsAtUtc = resetTs,
-                            WindowDurationHours = is5h ? 5.0 : (isWeekly ? 168.0 : 0),
-                            IsSessionWindow = is5h,
-                            IsWeeklyWindow = isWeekly
-                        });
-                    }
-                }
-                return;
-            }
-
-            // Legacy flat JSON fallback
-            foreach (var prop in root.EnumerateObject())
-            {
-                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
-                var resetTs = UsageHelpers.ParseTimestamp(prop.Value, "resetTime", "reset_time");
-                var resetStr = UsageHelpers.FormatResetCountdown(resetTs) ?? UsageHelpers.GetString(prop.Value, "resetTime");
-
-                if (prop.Value.TryGetProperty("remainingFraction", out var frac) && frac.ValueKind == JsonValueKind.Number)
-                {
-                    report.QuotaWindows.Add(new QuotaWindowInfo
-                    {
-                        Label = prop.Name,
-                        PercentLeft = Math.Clamp(frac.GetDouble() * 100.0, 0, 100),
-                        ResetText = resetStr,
-                        ResetsAtUtc = resetTs
-                    });
-                }
-                else if (prop.Value.TryGetProperty("remainingPercent", out var rem) && rem.ValueKind == JsonValueKind.Number)
-                {
-                    report.QuotaWindows.Add(new QuotaWindowInfo
-                    {
-                        Label = prop.Name,
-                        PercentLeft = Math.Clamp(rem.GetDouble(), 0, 100),
-                        ResetText = resetStr,
-                        ResetsAtUtc = resetTs
-                    });
-                }
-            }
+            ParseAgyUsageJson(output, report);
         }
         catch
         {
             // Ignore CLI failures
+        }
+    }
+
+    internal static void ParseAgyUsageJson(string output, ToolUsageReport report)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+            return;
+
+        using var doc = JsonDocument.Parse(output);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            return;
+
+        // agy CLI format: { status: "SUCCESS", command: { data: { groups: [{ name, buckets: [...] }] } } }
+        if (root.TryGetProperty("command", out var cmdEl) &&
+            cmdEl.ValueKind == JsonValueKind.Object &&
+            cmdEl.TryGetProperty("data", out var dataEl) &&
+            dataEl.ValueKind == JsonValueKind.Object &&
+            dataEl.TryGetProperty("groups", out var groupsEl) &&
+            groupsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var group in groupsEl.EnumerateArray())
+            {
+                var groupName = UsageHelpers.GetString(group, "name")?.Trim();
+                if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var bucket in buckets.EnumerateArray())
+                {
+                    if (!bucket.TryGetProperty("remaining_fraction", out var frac) || frac.ValueKind != JsonValueKind.Number)
+                        continue;
+
+                    var win = UsageHelpers.GetString(bucket, "window")?.ToLowerInvariant();
+                    var bucketName = UsageHelpers.GetString(bucket, "name") ?? UsageHelpers.GetString(bucket, "id") ?? "Quota";
+                    var label = string.IsNullOrWhiteSpace(groupName) ? bucketName : $"{groupName} · {bucketName}";
+                    var resetTs = UsageHelpers.ParseTimestamp(bucket, "reset_time");
+                    bool is5h = win == "5h";
+                    bool isWeekly = win == "weekly";
+
+                    report.QuotaWindows.Add(new QuotaWindowInfo
+                    {
+                        Label = label,
+                        PercentLeft = Math.Clamp(frac.GetDouble() * 100.0, 0, 100),
+                        ResetText = UsageHelpers.FormatResetCountdown(resetTs),
+                        ResetsAtUtc = resetTs,
+                        WindowDurationHours = is5h ? 5.0 : (isWeekly ? 168.0 : 0),
+                        IsSessionWindow = is5h,
+                        IsWeeklyWindow = isWeekly
+                    });
+                }
+            }
+            return;
+        }
+
+        // Legacy flat JSON fallback
+        foreach (var prop in root.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+            var resetTs = UsageHelpers.ParseTimestamp(prop.Value, "resetTime", "reset_time");
+            var resetStr = UsageHelpers.FormatResetCountdown(resetTs) ?? UsageHelpers.GetString(prop.Value, "resetTime");
+
+            if (prop.Value.TryGetProperty("remainingFraction", out var frac) && frac.ValueKind == JsonValueKind.Number)
+            {
+                report.QuotaWindows.Add(new QuotaWindowInfo
+                {
+                    Label = prop.Name,
+                    PercentLeft = Math.Clamp(frac.GetDouble() * 100.0, 0, 100),
+                    ResetText = resetStr,
+                    ResetsAtUtc = resetTs
+                });
+            }
+            else if (prop.Value.TryGetProperty("remainingPercent", out var rem) && rem.ValueKind == JsonValueKind.Number)
+            {
+                report.QuotaWindows.Add(new QuotaWindowInfo
+                {
+                    Label = prop.Name,
+                    PercentLeft = Math.Clamp(rem.GetDouble(), 0, 100),
+                    ResetText = resetStr,
+                    ResetsAtUtc = resetTs
+                });
+            }
         }
     }
 }

@@ -2,9 +2,14 @@ bin/
 obj/
 dist/
 dist_raw/
+TestResults/
 .appdata/
 .nuget/
 .vs/
 *.user
 *.suo
 *.log
+.env
+.env.*
+.credentials.json
+auth.json

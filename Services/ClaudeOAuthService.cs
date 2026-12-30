@@ -75,10 +75,10 @@ public sealed partial class ClaudeOAuthService
         return Path.Combine(userHome, ".claude");
     }
 
-    public static string GetAccountConfigPath(string configDir)
+    public static string GetAccountConfigPath(string configDir, bool isOverrideDir = false)
     {
         var envDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        if (!string.IsNullOrWhiteSpace(envDir))
+        if (isOverrideDir || !string.IsNullOrWhiteSpace(envDir))
             return Path.Combine(configDir, ".claude.json");
 
         var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -108,9 +108,10 @@ public sealed partial class ClaudeOAuthService
         return UsageHelpers.FindOnPath("claude.exe", "claude.cmd", "claude");
     }
 
-    public static ClaudeAccountSnapshot ReadAccountSnapshot()
+    public static ClaudeAccountSnapshot ReadAccountSnapshot(string? overrideConfigDir = null)
     {
-        var configDir = GetConfigDir();
+        bool isOverride = !string.IsNullOrWhiteSpace(overrideConfigDir);
+        var configDir = isOverride ? Path.GetFullPath(overrideConfigDir!) : GetConfigDir();
         var cliPath = FindClaudeCliPath();
         bool hasCli = cliPath is not null;
 
@@ -141,7 +142,7 @@ public sealed partial class ClaudeOAuthService
 
         string? email = null;
         string? orgName = null;
-        var accountConfigPath = GetAccountConfigPath(configDir);
+        var accountConfigPath = GetAccountConfigPath(configDir, isOverride);
         if (File.Exists(accountConfigPath))
         {
             try

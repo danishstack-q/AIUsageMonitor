@@ -6,8 +6,9 @@ namespace AIUsageMonitor.Services;
 
 public sealed class CodexUsageDetector
 {
-    public ToolUsageReport Detect(TimeRange range, DateTimeOffset now)
+    public ToolUsageReport Detect(TimeRange range, DateTimeOffset now, string? overrideCodexHome = null)
     {
+        bool isolated = !string.IsNullOrWhiteSpace(overrideCodexHome);
         var report = new ToolUsageReport
         {
             Tool = ToolKind.Codex,
@@ -18,7 +19,9 @@ public sealed class CodexUsageDetector
 
         var acc = new UsageScanAccumulator(ToolKind.Codex, "ChatGPT", range, now);
 
-        var codexHome = CodexOAuthService.GetCodexHome();
+        var codexHome = isolated
+            ? Path.GetFullPath(overrideCodexHome!)
+            : CodexOAuthService.GetCodexHome();
 
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roamingAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -26,7 +29,7 @@ public sealed class CodexUsageDetector
 
         bool hasCodexHome = Directory.Exists(codexHome);
         bool hasVsCodeCodex = false;
-        if (Directory.Exists(vsCodeExtDir))
+        if (!isolated && Directory.Exists(vsCodeExtDir))
         {
             try
             {
@@ -39,14 +42,14 @@ public sealed class CodexUsageDetector
             }
         }
 
-        bool hasCli =
+        bool hasCli = !isolated && (
             UsageHelpers.ExistsOnPath("codex.exe", "codex.cmd", "codex") ||
             File.Exists(Path.Combine(roamingAppData, "npm", "codex.cmd")) ||
             Directory.Exists(Path.Combine(localAppData, "codex")) ||
-            Directory.Exists(Path.Combine(roamingAppData, "codex"));
+            Directory.Exists(Path.Combine(roamingAppData, "codex")));
 
         report.IsInstalled = hasCodexHome || hasVsCodeCodex || hasCli;
-        report.IsActiveNow = UsageHelpers.IsAnyProcessRunning("codex", "Codex");
+        report.IsActiveNow = !isolated && UsageHelpers.IsAnyProcessRunning("codex", "Codex");
 
         if (hasCodexHome)
             report.SourcePath = codexHome;

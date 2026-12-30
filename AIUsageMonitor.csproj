@@ -14,11 +14,18 @@
     <RootNamespace>AIUsageMonitor</RootNamespace>
     <Version>1.2.0</Version>
     <Product>AI Usage Monitor</Product>
-    <Description>Usage detector and OAuth quota monitor for Claude, Antigravity, and Codex</Description>
+    <Description>Windows desktop usage, burn-rate, and quota monitor for Claude, Gemini, and ChatGPT.</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;scripts\**;dist\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\antigravity.png" />
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AIUsageMonitor.Tests" />
   </ItemGroup>
 
 </Project>

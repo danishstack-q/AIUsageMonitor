@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using AIUsageMonitor.Services;
 
 namespace AIUsageMonitor.Controls;
 
@@ -12,6 +13,7 @@ public partial class ClaudeCodeDialog : Window
     public ClaudeCodeDialog(string? signInUrl)
     {
         InitializeComponent();
+        WindowBackdropHelper.ApplyWindows11Chrome(this);
         _signInUrl = signInUrl;
         OpenLinkButton.Visibility = string.IsNullOrWhiteSpace(signInUrl)
             ? Visibility.Collapsed

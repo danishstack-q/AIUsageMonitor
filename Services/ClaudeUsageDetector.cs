@@ -6,9 +6,10 @@ namespace AIUsageMonitor.Services;
 
 public sealed class ClaudeUsageDetector
 {
-    public ToolUsageReport Detect(TimeRange range, DateTimeOffset now)
+    public ToolUsageReport Detect(TimeRange range, DateTimeOffset now, string? overrideConfigDir = null)
     {
-        var account = ClaudeOAuthService.ReadAccountSnapshot();
+        bool isolated = !string.IsNullOrWhiteSpace(overrideConfigDir);
+        var account = ClaudeOAuthService.ReadAccountSnapshot(overrideConfigDir);
 
         var report = new ToolUsageReport
         {
@@ -18,7 +19,7 @@ public sealed class ClaudeUsageDetector
             AccentColorHex = "#FF6B1A",
             QuotaStatusMessage = account.IsConnected
                 ? "Syncing Claude OAuth usage..."
-                : "Connect your Claude account above to display live 5h & weekly % limits left."
+                : "Connect your Claude account above to display live hourly & weekly % limits left."
         };
 
         var acc = new UsageScanAccumulator(ToolKind.Claude, "Claude", range, now);
@@ -28,13 +29,13 @@ public sealed class ClaudeUsageDetector
         var roamingAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
         bool hasConfigDir = Directory.Exists(configDir);
-        bool hasDesktopDir =
+        bool hasDesktopDir = !isolated && (
             Directory.Exists(Path.Combine(localAppData, "Claude")) ||
-            Directory.Exists(Path.Combine(roamingAppData, "Claude"));
-        bool hasCli = account.HasCli;
+            Directory.Exists(Path.Combine(roamingAppData, "Claude")));
+        bool hasCli = !isolated && account.HasCli;
 
         report.IsInstalled = hasConfigDir || hasDesktopDir || hasCli;
-        report.IsActiveNow = UsageHelpers.IsAnyProcessRunning("claude", "claude-code", "Claude");
+        report.IsActiveNow = !isolated && UsageHelpers.IsAnyProcessRunning("claude", "claude-code", "Claude");
 
         if (hasConfigDir)
             report.SourcePath = configDir;
@@ -132,7 +133,7 @@ public sealed class ClaudeUsageDetector
         var statsCachePath = Path.Combine(configDir, "stats-cache.json");
         if (acc.ModelMap.Count == 0 && File.Exists(statsCachePath))
         {
-            TryReadStatsCache(statsCachePath, range, now, report, acc.ModelMap);
+            TryReadStatsCache(statsCachePath, range, report, acc);
         }
 
         report.HasUsageData = jsonlFiles.Count > 0 || File.Exists(statsCachePath);
@@ -164,9 +165,8 @@ public sealed class ClaudeUsageDetector
     private static void TryReadStatsCache(
         string statsPath,
         TimeRange range,
-        DateTimeOffset now,
         ToolUsageReport report,
-        Dictionary<string, ModelUsageRecord> modelMap)
+        UsageScanAccumulator acc)
     {
         try
         {
@@ -191,7 +191,7 @@ public sealed class ClaudeUsageDetector
                                        UsageHelpers.GetInt64(val, "cacheCreationInputTokens"),
                         OutputTokens = UsageHelpers.GetInt64(val, "outputTokens")
                     };
-                    modelMap[prop.Name] = rec;
+                    acc.ModelMap[prop.Name] = rec;
                 }
             }
             else if (root.TryGetProperty("dailyModelTokens", out var daily) &&
@@ -200,26 +200,14 @@ public sealed class ClaudeUsageDetector
                 foreach (var day in daily.EnumerateArray())
                 {
                     var ts = UsageHelpers.ParseTimestamp(day, "date");
-                    if (!UsageHelpers.IsInRange(ts, range, now))
-                        continue;
-
                     if (day.TryGetProperty("tokensByModel", out var byModel) &&
                         byModel.ValueKind == JsonValueKind.Object)
                     {
                         foreach (var m in byModel.EnumerateObject())
                         {
                             long tok = m.Value.ValueKind == JsonValueKind.Number ? m.Value.GetInt64() : 0;
-                            if (!modelMap.TryGetValue(m.Name, out var rec))
-                            {
-                                rec = new ModelUsageRecord
-                                {
-                                    Tool = ToolKind.Claude,
-                                    ToolName = "Claude",
-                                    Model = m.Name
-                                };
-                                modelMap[m.Name] = rec;
-                            }
-                            rec.FreshInputTokens += tok;
+                            if (tok > 0)
+                                acc.RecordTurn(ts, m.Name, $"stats-{ts?.ToString("yyyy-MM-dd") ?? "unknown"}", tok, 0, 0);
                         }
                     }
                 }

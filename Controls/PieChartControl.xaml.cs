@@ -73,10 +73,12 @@ public partial class PieChartControl : UserControl
 
         if (items.Count == 0)
         {
-            var emptyBrush = new SolidColorBrush(Color.FromRgb(22, 26, 36));
+            var emptyBrush = new SolidColorBrush(Color.FromRgb(17, 21, 32));
             emptyBrush.Freeze();
-            var emptyStroke = new SolidColorBrush(Color.FromRgb(40, 48, 66));
+            var emptyStroke = new SolidColorBrush(Color.FromRgb(45, 55, 72));
             emptyStroke.Freeze();
+            var emptyTextBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+            emptyTextBrush.Freeze();
 
             var emptyCircle = new Ellipse
             {
@@ -84,7 +86,7 @@ public partial class PieChartControl : UserControl
                 Height = radius * 2,
                 Fill = emptyBrush,
                 Stroke = emptyStroke,
-                StrokeThickness = 1
+                StrokeThickness = 1.2
             };
             Canvas.SetLeft(emptyCircle, cx - radius);
             Canvas.SetTop(emptyCircle, cy - radius);
@@ -93,8 +95,8 @@ public partial class PieChartControl : UserControl
             var label = new TextBlock
             {
                 Text = "No data",
-                FontSize = 10.5,
-                Foreground = Brushes.SlateGray
+                FontSize = 11,
+                Foreground = emptyTextBrush
             };
             label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Canvas.SetLeft(label, cx - label.DesiredSize.Width / 2.0);
